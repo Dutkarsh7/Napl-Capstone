@@ -1,18 +1,37 @@
 import { CartItem, Medicine } from './types';
 
+const CART_STORAGE_KEY = 'smart_pharmacy_cart';
+
 class CartStore {
   private items: CartItem[] = [];
-  private listeners: (() => void)[] = [];
+  private listeners: Array<() => void> = [];
 
   constructor() {
-    const saved = localStorage.getItem('cart');
-    if (saved) {
+    this.load();
+  }
+
+  private load() {
+    const raw = localStorage.getItem(CART_STORAGE_KEY);
+    if (raw) {
       try {
-        this.items = JSON.parse(saved);
+        this.items = JSON.parse(raw);
       } catch {
         this.items = [];
       }
     }
+  }
+
+  private save() {
+    localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(this.items));
+    this.notify();
+  }
+
+  public subscribe(fn: () => void) {
+    this.listeners.push(fn);
+  }
+
+  private notify() {
+    this.listeners.forEach((fn) => fn());
   }
 
   public getItems(): CartItem[] {
@@ -31,25 +50,24 @@ class CartStore {
     return this.items.some((item) => item.medicine.requires_rx);
   }
 
-  public addItem(medicine: Medicine, quantity: number = 1) {
-    if (quantity <= 0) return;
+  public addItem(medicine: Medicine, qty: number = 1) {
     const existing = this.items.find((i) => i.medicine.medicine_id === medicine.medicine_id);
     if (existing) {
-      existing.quantity += quantity;
+      existing.quantity += qty;
     } else {
-      this.items.push({ medicine, quantity });
+      this.items.push({ medicine, quantity: qty });
     }
     this.save();
   }
 
-  public updateQuantity(medicineId: string, quantity: number) {
-    if (quantity <= 0) {
+  public updateQuantity(medicineId: string, qty: number) {
+    if (qty <= 0) {
       this.removeItem(medicineId);
       return;
     }
-    const item = this.items.find((i) => i.medicine.medicine_id === medicineId);
-    if (item) {
-      item.quantity = quantity;
+    const existing = this.items.find((i) => i.medicine.medicine_id === medicineId);
+    if (existing) {
+      existing.quantity = qty;
       this.save();
     }
   }
@@ -62,18 +80,6 @@ class CartStore {
   public clear() {
     this.items = [];
     this.save();
-  }
-
-  public subscribe(listener: () => void): () => void {
-    this.listeners.push(listener);
-    return () => {
-      this.listeners = this.listeners.filter((l) => l !== listener);
-    };
-  }
-
-  private save() {
-    localStorage.setItem('cart', JSON.stringify(this.items));
-    this.listeners.forEach((l) => l());
   }
 }
 

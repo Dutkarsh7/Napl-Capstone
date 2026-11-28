@@ -34,26 +34,15 @@ func (h *OrdersHandler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if len(req.Items) == 0 {
-		JSONError(w, http.StatusBadRequest, "Order must contain at least one medicine item")
+		JSONError(w, http.StatusBadRequest, "Cart is empty. Add at least one medicine to place an order")
 		return
 	}
 
-	for _, item := range req.Items {
-		if item.Quantity <= 0 {
-			JSONError(w, http.StatusBadRequest, "Quantity must be greater than zero for all items")
-			return
-		}
-	}
-
-	order, err := h.store.CreateOrderWithItems(r.Context(), authUser.UserID, req.PrescriptionID, req.Items)
+	order, err := h.store.CreateOrder(r.Context(), authUser.UserID, req.PrescriptionID, req.Items)
 	if err != nil {
 		switch {
-		case errors.Is(err, db.ErrInsufficientStock):
-			JSONError(w, http.StatusConflict, err.Error())
-		case errors.Is(err, db.ErrRxPrescriptionReq):
-			JSONError(w, http.StatusBadRequest, "Prescription required: one or more items require an approved prescription owned by your account")
-		case errors.Is(err, db.ErrPrescriptionNotOwn):
-			JSONError(w, http.StatusBadRequest, "Invalid prescription: prescription not found or not owned by you")
+		case errors.Is(err, db.ErrNotFound), errors.Is(err, db.ErrInsufficientStock):
+			JSONError(w, http.StatusBadRequest, err.Error())
 		default:
 			JSONError(w, http.StatusBadRequest, err.Error())
 		}
@@ -72,55 +61,31 @@ func (h *OrdersHandler) Mine(w http.ResponseWriter, r *http.Request) {
 
 	orders, err := h.store.ListOrdersByUser(r.Context(), authUser.UserID)
 	if err != nil {
-		JSONError(w, http.StatusInternalServerError, "Failed to retrieve your orders")
+		JSONError(w, http.StatusInternalServerError, "Failed to retrieve orders")
 		return
+	}
+	if orders == nil {
+		orders = []models.Order{}
 	}
 
 	JSONResponse(w, http.StatusOK, orders)
-}
-
-func (h *OrdersHandler) GetByID(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	if id == "" {
-		JSONError(w, http.StatusBadRequest, "Order ID is required")
-		return
-	}
-
-	order, err := h.store.GetOrderByID(r.Context(), id)
-	if err != nil {
-		if errors.Is(err, db.ErrNotFound) {
-			JSONError(w, http.StatusNotFound, "Order not found")
-			return
-		}
-		JSONError(w, http.StatusInternalServerError, "Failed to retrieve order")
-		return
-	}
-
-	authUser, ok := middleware.GetUserFromContext(r.Context())
-	if !ok || authUser == nil {
-		JSONError(w, http.StatusUnauthorized, "Unauthorized")
-		return
-	}
-
-	if order.UserID != authUser.UserID && authUser.Role != models.RoleStaff && authUser.Role != models.RoleAdmin {
-		JSONError(w, http.StatusForbidden, "Access denied")
-		return
-	}
-
-	JSONResponse(w, http.StatusOK, order)
 }
 
 func (h *OrdersHandler) ListAll(w http.ResponseWriter, r *http.Request) {
-	orders, err := h.store.ListAllOrders(r.Context())
+	statusFilter := strings.TrimSpace(r.URL.Query().Get("status"))
+	orders, err := h.store.ListAllOrders(r.Context(), statusFilter)
 	if err != nil {
-		JSONError(w, http.StatusInternalServerError, "Failed to retrieve orders list")
+		JSONError(w, http.StatusInternalServerError, "Failed to list orders for review")
 		return
+	}
+	if orders == nil {
+		orders = []models.Order{}
 	}
 
 	JSONResponse(w, http.StatusOK, orders)
 }
 
-func (h *OrdersHandler) UpdateStatus(w http.ResponseWriter, r *http.Request) {
+func (h *OrdersHandler) Review(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if id == "" {
 		JSONError(w, http.StatusBadRequest, "Order ID is required")
@@ -134,22 +99,43 @@ func (h *OrdersHandler) UpdateStatus(w http.ResponseWriter, r *http.Request) {
 	}
 
 	r.Body = http.MaxBytesReader(w, r.Body, 1024*1024)
-	var req models.UpdateOrderStatusRequest
+	var req models.ReviewOrderRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		JSONError(w, http.StatusBadRequest, "Invalid request payload")
 		return
 	}
 
-	targetStatus := models.OrderStatus(strings.ToUpper(strings.TrimSpace(string(req.Status))))
-	updated, err := h.store.UpdateOrderStatus(r.Context(), id, targetStatus, authUser.UserID)
+	action := strings.ToUpper(strings.TrimSpace(req.Action))
+	note := strings.TrimSpace(req.Note)
+	var approve bool
+	switch action {
+	case "APPROVE":
+		approve = true
+	case "REJECT":
+		approve = false
+		if note == "" {
+			JSONError(w, http.StatusBadRequest, "A review note is required when rejecting an order")
+			return
+		}
+	default:
+		JSONError(w, http.StatusBadRequest, "Action must be APPROVE or REJECT")
+		return
+	}
+
+	reviewerName := authUser.Email
+	if userObj, err := h.store.GetUserByID(r.Context(), authUser.UserID); err == nil && userObj.Name != "" {
+		reviewerName = userObj.Name
+	}
+
+	updated, err := h.store.ReviewOrder(r.Context(), id, reviewerName, approve, note)
 	if err != nil {
 		switch {
 		case errors.Is(err, db.ErrNotFound):
 			JSONError(w, http.StatusNotFound, "Order not found")
-		case errors.Is(err, db.ErrInvalidTransition):
-			JSONError(w, http.StatusBadRequest, err.Error())
+		case errors.Is(err, db.ErrAlreadyReviewed), errors.Is(err, db.ErrInsufficientStock):
+			JSONError(w, http.StatusConflict, err.Error())
 		default:
-			JSONError(w, http.StatusInternalServerError, "Failed to update order status")
+			JSONError(w, http.StatusInternalServerError, "Failed to review order")
 		}
 		return
 	}

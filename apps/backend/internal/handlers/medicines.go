@@ -48,9 +48,11 @@ func (h *MedicinesHandler) List(w http.ResponseWriter, r *http.Request) {
 		rxFilter = &f
 	}
 
-	meds, total, err := h.store.ListMedicines(r.Context(), q, rxFilter, page, limit)
+	ethicalOnly := strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("ethical")), "true")
+
+	meds, total, err := h.store.ListMedicines(r.Context(), q, rxFilter, ethicalOnly, page, limit)
 	if err != nil {
-		JSONError(w, http.StatusInternalServerError, "Failed to query medicines catalog")
+		JSONError(w, http.StatusInternalServerError, "Failed to query medicines catalogue")
 		return
 	}
 
@@ -105,74 +107,4 @@ func (h *MedicinesHandler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	JSONResponse(w, http.StatusCreated, req)
-}
-
-func (h *MedicinesHandler) Update(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	if id == "" {
-		JSONError(w, http.StatusBadRequest, "Medicine ID is required")
-		return
-	}
-
-	r.Body = http.MaxBytesReader(w, r.Body, 1024*1024)
-	var req models.Medicine
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		JSONError(w, http.StatusBadRequest, "Invalid request payload")
-		return
-	}
-
-	req.MedicineID = id
-	req.Name = strings.TrimSpace(req.Name)
-	req.GenericName = strings.TrimSpace(req.GenericName)
-	if req.Name == "" || req.GenericName == "" || req.Price < 0 || req.StockQty < 0 {
-		JSONError(w, http.StatusBadRequest, "Name, generic name, valid price, and non-negative stock quantity are required")
-		return
-	}
-
-	if err := h.store.UpdateMedicine(r.Context(), &req); err != nil {
-		if errors.Is(err, db.ErrNotFound) {
-			JSONError(w, http.StatusNotFound, "Medicine not found")
-			return
-		}
-		JSONError(w, http.StatusInternalServerError, "Failed to update medicine")
-		return
-	}
-
-	JSONResponse(w, http.StatusOK, req)
-}
-
-func (h *MedicinesHandler) UpdateStock(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	if id == "" {
-		JSONError(w, http.StatusBadRequest, "Medicine ID is required")
-		return
-	}
-
-	r.Body = http.MaxBytesReader(w, r.Body, 1024*1024)
-	var req models.UpdateStockRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		JSONError(w, http.StatusBadRequest, "Invalid request payload")
-		return
-	}
-
-	if req.StockQty != nil && *req.StockQty < 0 {
-		JSONError(w, http.StatusBadRequest, "Stock quantity cannot be negative")
-		return
-	}
-	if req.Price != nil && *req.Price < 0 {
-		JSONError(w, http.StatusBadRequest, "Price cannot be negative")
-		return
-	}
-
-	updated, err := h.store.UpdateMedicineStockAndPrice(r.Context(), id, req.StockQty, req.Price)
-	if err != nil {
-		if errors.Is(err, db.ErrNotFound) {
-			JSONError(w, http.StatusNotFound, "Medicine not found")
-			return
-		}
-		JSONError(w, http.StatusInternalServerError, "Failed to update stock/price")
-		return
-	}
-
-	JSONResponse(w, http.StatusOK, updated)
 }

@@ -2,7 +2,6 @@ package tests
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -10,7 +9,6 @@ import (
 
 	"smart-pharmacy/apps/backend/internal/db"
 	"smart-pharmacy/apps/backend/internal/handlers"
-	"smart-pharmacy/apps/backend/internal/middleware"
 	"smart-pharmacy/apps/backend/internal/models"
 )
 
@@ -21,7 +19,6 @@ func TestHandlersHTTP(t *testing.T) {
 
 	authH := handlers.NewAuthHandler(store, jwtSecret)
 	medH := handlers.NewMedicinesHandler(store)
-	adminH := handlers.NewAdminHandler(store)
 
 	t.Run("Auth Register creates new user and returns JWT token", func(t *testing.T) {
 		body := `{"name":"Bob Builder","email":"bob@pharmacy.local","password":"SecretPassword123!"}`
@@ -45,7 +42,7 @@ func TestHandlersHTTP(t *testing.T) {
 		}
 	})
 
-	t.Run("Auth Login returns token for seeded demo customer", func(t *testing.T) {
+	t.Run("Auth Login returns token for seeded demo user", func(t *testing.T) {
 		body := `{"email":"customer@pharmacy.local","password":"CustomerPass123!"}`
 		req := httptest.NewRequest(http.MethodPost, "/api/auth/login", bytes.NewBufferString(body))
 		req.Header.Set("Content-Type", "application/json")
@@ -130,35 +127,6 @@ func TestHandlersHTTP(t *testing.T) {
 			if !item.RequiresRx {
 				t.Errorf("expected only Rx items (requires_rx=true), got OTC item: %s", item.Name)
 			}
-		}
-	})
-
-	t.Run("Admin update role changes user role", func(t *testing.T) {
-		cust, err := store.GetUserByEmail(context.Background(), "customer@pharmacy.local")
-		if err != nil {
-			t.Fatalf("failed to find customer: %v", err)
-		}
-
-		body := `{"role":"staff"}`
-		req := httptest.NewRequest(http.MethodPatch, "/api/users/"+cust.UserID+"/role", bytes.NewBufferString(body))
-		req.SetPathValue("id", cust.UserID)
-		req.Header.Set("Content-Type", "application/json")
-
-		// Admin user context
-		adminUser := &models.User{UserID: "admin-1", Role: models.RoleAdmin}
-		ctx := context.WithValue(req.Context(), middleware.UserContextKey, adminUser)
-		req = req.WithContext(ctx)
-
-		rec := httptest.NewRecorder()
-		adminH.UpdateRole(rec, req)
-
-		if rec.Code != http.StatusOK {
-			t.Fatalf("expected 200 OK, got %d. Body: %s", rec.Code, rec.Body.String())
-		}
-
-		updated, _ := store.GetUserByID(context.Background(), cust.UserID)
-		if updated.Role != models.RoleStaff {
-			t.Errorf("expected role staff, got %s", updated.Role)
 		}
 	})
 }

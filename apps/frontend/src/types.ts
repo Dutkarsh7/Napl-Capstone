@@ -1,4 +1,4 @@
-export type UserRole = 'customer' | 'staff' | 'admin';
+export type UserRole = 'customer' | 'pharmacist';
 
 export interface User {
   user_id: string;
@@ -21,6 +21,8 @@ export interface Medicine {
   price: number;
   stock_qty: number;
   requires_rx: boolean;
+  is_ethical: boolean;
+  source_brand?: string;
   created_at?: string;
 }
 
@@ -32,52 +34,62 @@ export interface MedicinesListResponse {
 }
 
 export type ValidationStatus = 'PENDING' | 'VALID' | 'INCOMPLETE' | 'INVALID' | 'MANUAL_REVIEW';
-export type ReviewStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
+
+export interface EthicalAlternative {
+  prescribed_name: string;
+  medicine_type: string;
+  ethical_name: string;
+  generic_salt: string;
+  dosage: string;
+  quantity: number;
+  estimated_branded_price: number;
+  ethical_price: number;
+  requires_rx: boolean;
+  description: string;
+  catalogue_medicine_id: string;
+  added_to_catalogue: boolean;
+}
 
 export interface Prescription {
   prescription_id: string;
   user_id: string;
   file_path: string;
   extracted_text: string;
+  prescription_type: string;
+  patient_name?: string;
+  doctor_name?: string;
+  date?: string;
   validation_status: ValidationStatus;
-  review_status: ReviewStatus;
-  reviewed_by?: string;
-  review_note: string;
+  validation_notes?: string[];
+  ethical_alternatives: EthicalAlternative[];
   created_at: string;
 }
 
-export type OrderStatus = 'PLACED' | 'UNDER_REVIEW' | 'CONFIRMED' | 'READY' | 'COMPLETED' | 'CANCELLED';
+export type OrderStatus = 'IN_REVIEW' | 'APPROVED' | 'REJECTED';
 
 export interface OrderItem {
-  item_id: string;
-  order_id: string;
   medicine_id: string;
-  medicine_name?: string;
+  medicine_name: string;
+  generic_name: string;
+  is_ethical: boolean;
+  requires_rx: boolean;
   quantity: number;
   unit_price: number;
-  requires_rx?: boolean;
-}
-
-export interface OrderStatusHistory {
-  id: string;
-  order_id: string;
-  status: OrderStatus;
-  changed_by?: string;
-  changed_at: string;
 }
 
 export interface Order {
   order_id: string;
   user_id: string;
-  customer_name?: string;
-  customer_email?: string;
+  student_name: string;
+  student_email: string;
   prescription_id?: string;
-  status: OrderStatus;
+  items: OrderItem[];
   total: number;
+  status: OrderStatus;
+  reviewed_by?: string;
+  review_note?: string;
   created_at: string;
   updated_at: string;
-  items?: OrderItem[];
-  history?: OrderStatusHistory[];
 }
 
 export interface CartItem {
@@ -85,6 +97,37 @@ export interface CartItem {
   quantity: number;
 }
 
-export interface ApiError {
-  error: string;
+export type ReviewQueueStatus = 'PENDING_REVIEW' | 'APPROVED' | 'REJECTED';
+
+export interface ProposedMedicineForReview {
+  rawMedicineInput: string;
+  suggestedSaltOrComposition: string;
+  strength: string;
+  quantity: number;
+  userNotes: string;
+}
+
+export interface ReviewQueueItem {
+  item_id: string;
+  user_id: string;
+  student_name: string;
+  student_email: string;
+  raw_medicine_input: string;
+  suggested_salt_or_composition: string;
+  strength: string;
+  quantity: number;
+  user_notes: string;
+  status: ReviewQueueStatus;
+  fsharp_validation_status: ValidationStatus;
+  fsharp_notes?: string[];
+  reviewed_by?: string;
+  review_note?: string;
+  created_at: string;
+}
+
+export interface AssistantChatMessage {
+  role: 'user' | 'assistant';
+  text: string;
+  proposedMedicine?: ProposedMedicineForReview;
+  queued?: boolean;
 }

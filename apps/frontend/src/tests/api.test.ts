@@ -13,9 +13,9 @@ describe('ApiClient auth & helper methods', () => {
 
     const mockUser: User = {
       user_id: 'test-user-id',
-      name: 'Test Pharmacist',
-      email: 'pharmacist@test.local',
-      role: 'staff',
+      name: 'Demo Student',
+      email: 'customer@pharmacy.local',
+      role: 'customer',
     };
 
     api.setAuth('sample-jwt-token-xyz', mockUser);

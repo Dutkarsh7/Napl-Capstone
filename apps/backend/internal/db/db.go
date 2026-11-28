@@ -2,55 +2,38 @@ package db
 
 import (
 	"context"
-	"fmt"
 	"log"
 	"smart-pharmacy/apps/backend/internal/models"
 	"time"
 )
 
-// InitDB initializes PostgreSQL connection pool or returns an error
-func InitDB(ctx context.Context, databaseURL string) (Store, error) {
-	if databaseURL == "" || databaseURL == "memory" {
-		log.Println("[DB] Using thread-safe in-memory store with pre-seeded medicines and demo users")
-		mem := NewMemoryStore()
-		SeedMemoryStore(mem)
-		return mem, nil
-	}
-
-	pgStore, err := NewPostgresStore(ctx, databaseURL)
-	if err != nil {
-		return nil, fmt.Errorf("failed connecting to PostgreSQL at %s: %w", databaseURL, err)
-	}
-
-	log.Println("[DB] Successfully connected to PostgreSQL")
-	return pgStore, nil
+// InitDB initializes the pre-seeded in-memory store with 105+ medicines and demo user.
+func InitDB() Store {
+	log.Println("[DB] Initializing in-memory store with pre-seeded medicines catalogue and demo user")
+	mem := NewMemoryStore()
+	SeedMemoryStore(mem)
+	return mem
 }
 
-// SeedMemoryStore seeds realistic medicines and demo users into an in-memory store
+// SeedMemoryStore seeds realistic medicines and demo user into an in-memory store.
 func SeedMemoryStore(m *MemoryStore) {
 	ctx := context.Background()
 
-	// Demo Users (hashes match AdminPass123!, StaffPass123!, CustomerPass123!)
+	// Demo Accounts:
+	// Student (customer@pharmacy.local / CustomerPass123!)
+	// Pharmacist (staff@pharmacy.local / StaffPass123!)
 	users := []models.User{
-		{
-			UserID:       "11111111-1111-1111-1111-111111111111",
-			Name:         "Admin Supervisor",
-			Email:        "admin@pharmacy.local",
-			PasswordHash: "$2a$10$xCsG76MlUtBqvm8l/egWuerylO9AgdW7Hm7NWBtbVs3K44kgZ8eU6",
-			Role:         models.RoleAdmin,
-			CreatedAt:    time.Now().UTC(),
-		},
 		{
 			UserID:       "22222222-2222-2222-2222-222222222222",
 			Name:         "Pharmacist Sarah Jenkins",
 			Email:        "staff@pharmacy.local",
 			PasswordHash: "$2a$10$sog4oSPNv.qpLTBb872DeuWypoxlkvRERk4rmFldpYSeCBUUZbbsy",
-			Role:         models.RoleStaff,
+			Role:         models.RolePharmacist,
 			CreatedAt:    time.Now().UTC(),
 		},
 		{
 			UserID:       "33333333-3333-3333-3333-333333333333",
-			Name:         "Utkarsh Ans",
+			Name:         "Demo Student",
 			Email:        "customer@pharmacy.local",
 			PasswordHash: "$2a$10$.mFgHZ1EBw9x1YOhsyRzAuHTzu7bs0mftMKn8k74LtSU6h72U/mqC",
 			Role:         models.RoleCustomer,

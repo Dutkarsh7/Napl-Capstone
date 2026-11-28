@@ -5,8 +5,8 @@ import {
   MedicinesListResponse,
   Prescription,
   Order,
-  OrderStatus,
-  UserRole
+  ReviewQueueItem,
+  ProposedMedicineForReview,
 } from './types';
 
 const API_BASE = 'http://localhost:8080/api';
@@ -73,7 +73,7 @@ class ApiClient {
     const data = await response.json().catch(() => ({}));
 
     if (!response.ok) {
-      const errMsg = (data && data.error) ? data.error : `HTTP ${response.status}: Request failed`;
+      const errMsg = data && data.error ? data.error : `HTTP ${response.status}: Request failed`;
       throw new Error(errMsg);
     }
 
@@ -107,7 +107,13 @@ class ApiClient {
   }
 
   // Medicines
-  public async getMedicines(query: string = '', page: number = 1, limit: number = 20, rx?: boolean | null): Promise<MedicinesListResponse> {
+  public async getMedicines(
+    query: string = '',
+    page: number = 1,
+    limit: number = 20,
+    rx?: boolean | null,
+    ethicalOnly: boolean = false
+  ): Promise<MedicinesListResponse> {
     const params = new URLSearchParams({
       q: query,
       page: page.toString(),
@@ -115,6 +121,9 @@ class ApiClient {
     });
     if (rx !== undefined && rx !== null) {
       params.append('rx', rx ? 'true' : 'false');
+    }
+    if (ethicalOnly) {
+      params.append('ethical', 'true');
     }
     return this.request<MedicinesListResponse>(`/medicines?${params.toString()}`);
   }
@@ -130,21 +139,7 @@ class ApiClient {
     });
   }
 
-  public async updateMedicine(id: string, med: Partial<Medicine>): Promise<Medicine> {
-    return this.request<Medicine>(`/medicines/${id}`, {
-      method: 'PUT',
-      body: JSON.stringify(med),
-    });
-  }
-
-  public async updateStock(id: string, stockQty?: number, price?: number): Promise<Medicine> {
-    return this.request<Medicine>(`/medicines/${id}/stock`, {
-      method: 'PATCH',
-      body: JSON.stringify({ stock_qty: stockQty, price }),
-    });
-  }
-
-  // Prescriptions
+  // Prescriptions & Ethical Medicine Generation
   public async uploadPrescription(file: File): Promise<Prescription> {
     const formData = new FormData();
     formData.append('file', file);
@@ -159,10 +154,6 @@ class ApiClient {
     return this.request<Prescription[]>('/prescriptions/mine');
   }
 
-  public async getPendingPrescriptions(): Promise<Prescription[]> {
-    return this.request<Prescription[]>('/prescriptions/queue');
-  }
-
   public async getPrescription(id: string): Promise<Prescription> {
     return this.request<Prescription>(`/prescriptions/${id}`);
   }
@@ -171,15 +162,11 @@ class ApiClient {
     return `${API_BASE}/prescriptions/${id}/file`;
   }
 
-  public async reviewPrescription(id: string, action: 'APPROVE' | 'REJECT', note: string): Promise<Prescription> {
-    return this.request<Prescription>(`/prescriptions/${id}/review`, {
-      method: 'POST',
-      body: JSON.stringify({ action, note }),
-    });
-  }
-
-  // Orders
-  public async createOrder(items: { medicine_id: string; quantity: number }[], prescriptionId?: string): Promise<Order> {
+  // Orders (Student Cart Checkout -> Pharmacist Review Mode)
+  public async createOrder(
+    items: { medicine_id: string; quantity: number }[],
+    prescriptionId?: string
+  ): Promise<Order> {
     return this.request<Order>('/orders', {
       method: 'POST',
       body: JSON.stringify({
@@ -193,30 +180,45 @@ class ApiClient {
     return this.request<Order[]>('/orders/mine');
   }
 
-  public async getOrder(id: string): Promise<Order> {
-    return this.request<Order>(`/orders/${id}`);
+  public async getAllOrders(statusFilter: string = ''): Promise<Order[]> {
+    const qs = statusFilter ? `?status=${encodeURIComponent(statusFilter)}` : '';
+    return this.request<Order[]>(`/orders${qs}`);
   }
 
-  public async getAllOrders(): Promise<Order[]> {
-    return this.request<Order[]>('/orders');
-  }
-
-  public async updateOrderStatus(id: string, status: OrderStatus): Promise<Order> {
-    return this.request<Order>(`/orders/${id}/status`, {
-      method: 'PATCH',
-      body: JSON.stringify({ status }),
+  public async reviewOrder(id: string, action: 'APPROVE' | 'REJECT', note: string): Promise<Order> {
+    return this.request<Order>(`/orders/${id}/review`, {
+      method: 'POST',
+      body: JSON.stringify({ action, note }),
     });
   }
 
-  // Admin
-  public async getUsers(): Promise<User[]> {
-    return this.request<User[]>('/users');
+  // AI Assistant Proposed Medicines (Pending Review Queue)
+  public async addToReviewQueue(proposal: ProposedMedicineForReview): Promise<ReviewQueueItem> {
+    return this.request<ReviewQueueItem>('/review-queue', {
+      method: 'POST',
+      body: JSON.stringify({
+        raw_medicine_input: proposal.rawMedicineInput,
+        suggested_salt_or_composition: proposal.suggestedSaltOrComposition,
+        strength: proposal.strength,
+        quantity: proposal.quantity,
+        user_notes: proposal.userNotes,
+      }),
+    });
   }
 
-  public async updateUserRole(id: string, role: UserRole): Promise<User> {
-    return this.request<User>(`/users/${id}/role`, {
-      method: 'PATCH',
-      body: JSON.stringify({ role }),
+  public async getMyReviewQueue(): Promise<ReviewQueueItem[]> {
+    return this.request<ReviewQueueItem[]>('/review-queue/mine');
+  }
+
+  public async getAllReviewQueue(statusFilter: string = ''): Promise<ReviewQueueItem[]> {
+    const qs = statusFilter ? `?status=${encodeURIComponent(statusFilter)}` : '';
+    return this.request<ReviewQueueItem[]>(`/review-queue${qs}`);
+  }
+
+  public async reviewQueueItem(id: string, action: 'APPROVE' | 'REJECT', note: string): Promise<ReviewQueueItem> {
+    return this.request<ReviewQueueItem>(`/review-queue/${id}/review`, {
+      method: 'POST',
+      body: JSON.stringify({ action, note }),
     });
   }
 }

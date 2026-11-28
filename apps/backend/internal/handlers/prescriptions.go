@@ -1,34 +1,39 @@
 package handlers
 
 import (
-	"encoding/json"
+	"context"
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"smart-pharmacy/apps/backend/internal/db"
+	"smart-pharmacy/apps/backend/internal/fsclient"
+	"smart-pharmacy/apps/backend/internal/geminiclient"
 	"smart-pharmacy/apps/backend/internal/middleware"
 	"smart-pharmacy/apps/backend/internal/models"
-	"smart-pharmacy/apps/backend/internal/services"
 )
 
 type PrescriptionsHandler struct {
-	store      db.Store
-	uploadDir  string
-	workerPool *services.WorkerPool
+	store        db.Store
+	uploadDir    string
+	geminiClient *geminiclient.Client
+	fsClient     *fsclient.Client
 }
 
-func NewPrescriptionsHandler(store db.Store, uploadDir string, wp *services.WorkerPool) *PrescriptionsHandler {
+func NewPrescriptionsHandler(store db.Store, uploadDir string, gemini *geminiclient.Client, fs *fsclient.Client) *PrescriptionsHandler {
 	return &PrescriptionsHandler{
-		store:      store,
-		uploadDir:  uploadDir,
-		workerPool: wp,
+		store:        store,
+		uploadDir:    uploadDir,
+		geminiClient: gemini,
+		fsClient:     fs,
 	}
 }
 
@@ -69,7 +74,6 @@ func (h *PrescriptionsHandler) Upload(w http.ResponseWriter, r *http.Request) {
 	}
 	sniffBuffer = sniffBuffer[:n]
 
-	// Reset file pointer to beginning
 	if seeker, ok := file.(io.Seeker); ok {
 		if _, err := seeker.Seek(0, io.SeekStart); err != nil {
 			JSONError(w, http.StatusInternalServerError, "Failed to process uploaded file")
@@ -101,34 +105,33 @@ func (h *PrescriptionsHandler) Upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	randomFilename := fmt.Sprintf("%s%s", uuid.NewString(), validExt)
-	destPath := filepath.Join(h.uploadDir, randomFilename)
-
+	destPath := filepath.Join(h.uploadDir, fmt.Sprintf("%s%s", uuid.NewString(), validExt))
 	dst, err := os.Create(destPath)
 	if err != nil {
 		JSONError(w, http.StatusInternalServerError, "Failed to save prescription file")
 		return
 	}
-	defer dst.Close()
 
 	if _, err := io.Copy(dst, file); err != nil {
+		_ = dst.Close()
+		_ = os.Remove(destPath)
 		JSONError(w, http.StatusInternalServerError, "Failed to write file to disk")
 		return
 	}
-
-	prescriptionID := uuid.NewString()
-	now := time.Now().UTC()
+	_ = dst.Close()
 
 	prescription := models.Prescription{
-		PrescriptionID:   prescriptionID,
-		UserID:           authUser.UserID,
-		FilePath:         destPath,
-		ExtractedText:    "",
-		ValidationStatus: models.ValidationPending,
-		ReviewStatus:     models.ReviewPending,
-		ReviewNote:       "",
-		CreatedAt:        now,
+		PrescriptionID:      uuid.NewString(),
+		UserID:              authUser.UserID,
+		FilePath:            destPath,
+		ExtractedText:       "",
+		PrescriptionType:    "unknown",
+		ValidationStatus:    models.ValidationPending,
+		EthicalAlternatives: []models.EthicalAlternative{},
+		CreatedAt:           time.Now().UTC(),
 	}
+
+	h.processWithGeminiAndFSharp(r.Context(), &prescription)
 
 	if err := h.store.CreatePrescription(r.Context(), &prescription); err != nil {
 		_ = os.Remove(destPath)
@@ -136,13 +139,153 @@ func (h *PrescriptionsHandler) Upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Dispatch asynchronous OCR & F# validation job to worker pool
-	h.workerPool.Enqueue(services.PrescriptionJob{
-		PrescriptionID: prescriptionID,
-		FilePath:       destPath,
-	})
-
 	JSONResponse(w, http.StatusCreated, prescription)
+}
+
+func (h *PrescriptionsHandler) processWithGeminiAndFSharp(ctx context.Context, rx *models.Prescription) {
+	if h.geminiClient == nil || !h.geminiClient.IsConfigured() {
+		rx.ExtractedText = "(Gemini API key not configured. Add GEMINI_API_KEY in smart-pharmacy/.env to read prescriptions and generate ethical medicines.)"
+		rx.ValidationStatus = models.ValidationManualReview
+		rx.ValidationNotes = []string{"GEMINI_API_KEY is missing in .env"}
+		return
+	}
+
+	analysis, err := h.geminiClient.AnalyzePrescription(ctx, rx.FilePath)
+	if err != nil {
+		log.Printf("[Gemini] Prescription analysis failed for %s: %v", rx.PrescriptionID, err)
+		safeMsg := sanitizeUserFacingError(err.Error())
+		rx.ExtractedText = fmt.Sprintf("(Gemini prescription reading failed: %s)", safeMsg)
+		rx.ValidationStatus = models.ValidationManualReview
+		rx.ValidationNotes = []string{safeMsg}
+		return
+	}
+
+	rx.ExtractedText = analysis.RawTranscription
+	if analysis.PrescriptionType != "" {
+		rx.PrescriptionType = analysis.PrescriptionType
+	}
+	if analysis.PatientName != nil {
+		rx.PatientName = strings.TrimSpace(*analysis.PatientName)
+	}
+	if analysis.DoctorName != nil {
+		rx.DoctorName = strings.TrimSpace(*analysis.DoctorName)
+	}
+	if analysis.Date != nil {
+		rx.Date = strings.TrimSpace(*analysis.Date)
+	}
+
+	// Build F# validation payload and call F# Giraffe microservice
+	parsed := models.ParsedRawPrescription{
+		PatientName: analysis.PatientName,
+		DoctorName:  analysis.DoctorName,
+		DoctorRegNo: analysis.DoctorRegNo,
+		Date:        analysis.Date,
+	}
+	for _, item := range analysis.Items {
+		name := item.EthicalName
+		if name == "" {
+			name = item.PrescribedName
+		}
+		dosage := item.Dosage
+		qty := item.Quantity
+		if qty <= 0 {
+			qty = 10
+		}
+		parsed.Medicines = append(parsed.Medicines, models.ParsedRawMedicine{
+			Name:     &name,
+			Dosage:   &dosage,
+			Quantity: &qty,
+		})
+	}
+
+	if h.fsClient != nil {
+		valResp, valErr := h.fsClient.Validate(ctx, parsed)
+		if valErr != nil {
+			log.Printf("[F# Validation] Unreachable for %s: %v -> MANUAL_REVIEW", rx.PrescriptionID, valErr)
+			rx.ValidationStatus = models.ValidationManualReview
+			rx.ValidationNotes = []string{"F# validation service unavailable; check port 5005"}
+		} else {
+			switch strings.ToLower(valResp.Status) {
+			case "valid":
+				rx.ValidationStatus = models.ValidationValid
+			case "incomplete":
+				rx.ValidationStatus = models.ValidationIncomplete
+				for _, m := range valResp.Missing {
+					rx.ValidationNotes = append(rx.ValidationNotes, "Missing field: "+m)
+				}
+			case "invalid":
+				rx.ValidationStatus = models.ValidationInvalid
+				for _, issue := range valResp.Issues {
+					rx.ValidationNotes = append(rx.ValidationNotes, fmt.Sprintf("%s: %s", issue.Field, issue.Reason))
+				}
+			default:
+				rx.ValidationStatus = models.ValidationManualReview
+			}
+		}
+	} else {
+		rx.ValidationStatus = models.ValidationManualReview
+	}
+
+	// Generate and auto-add ethical medicines to the Medicines Catalogue
+	for _, item := range analysis.Items {
+		ethicalName := strings.TrimSpace(item.EthicalName)
+		if ethicalName == "" {
+			ethicalName = strings.TrimSpace(item.PrescribedName)
+		}
+		genericSalt := strings.TrimSpace(item.GenericSalt)
+		if genericSalt == "" {
+			genericSalt = ethicalName
+		}
+		ethicalPrice := item.EthicalPrice
+		if ethicalPrice <= 0 {
+			ethicalPrice = 15.00
+		}
+		qty := item.Quantity
+		if qty <= 0 {
+			qty = 10
+		}
+
+		alt := models.EthicalAlternative{
+			PrescribedName:        item.PrescribedName,
+			MedicineType:          item.MedicineType,
+			EthicalName:           ethicalName,
+			GenericSalt:           genericSalt,
+			Dosage:                item.Dosage,
+			Quantity:              qty,
+			EstimatedBrandedPrice: item.EstimatedBrandedPrice,
+			EthicalPrice:          ethicalPrice,
+			RequiresRx:            item.RequiresRx,
+			Description:           item.Description,
+		}
+
+		existing, findErr := h.store.FindMedicineByNameOrGeneric(ctx, ethicalName, genericSalt)
+		if findErr == nil && existing != nil {
+			alt.CatalogueMedicineID = existing.MedicineID
+			alt.AddedToCatalogue = false
+		} else {
+			desc := strings.TrimSpace(item.Description)
+			if desc == "" {
+				desc = fmt.Sprintf("Ethical generic equivalent for %s (%s)", item.PrescribedName, genericSalt)
+			}
+			newMed := models.Medicine{
+				Name:        ethicalName,
+				GenericName: genericSalt,
+				Description: desc,
+				Price:       ethicalPrice,
+				StockQty:    50,
+				RequiresRx:  item.RequiresRx,
+				IsEthical:   true,
+				SourceBrand: item.PrescribedName,
+				CreatedAt:   time.Now().UTC(),
+			}
+			if createErr := h.store.CreateMedicine(ctx, &newMed); createErr == nil {
+				alt.CatalogueMedicineID = newMed.MedicineID
+				alt.AddedToCatalogue = true
+			}
+		}
+
+		rx.EthicalAlternatives = append(rx.EthicalAlternatives, alt)
+	}
 }
 
 func (h *PrescriptionsHandler) Mine(w http.ResponseWriter, r *http.Request) {
@@ -155,16 +298,6 @@ func (h *PrescriptionsHandler) Mine(w http.ResponseWriter, r *http.Request) {
 	prescriptions, err := h.store.ListPrescriptionsByUser(r.Context(), authUser.UserID)
 	if err != nil {
 		JSONError(w, http.StatusInternalServerError, "Failed to retrieve prescriptions")
-		return
-	}
-
-	JSONResponse(w, http.StatusOK, prescriptions)
-}
-
-func (h *PrescriptionsHandler) Queue(w http.ResponseWriter, r *http.Request) {
-	prescriptions, err := h.store.ListPendingPrescriptions(r.Context())
-	if err != nil {
-		JSONError(w, http.StatusInternalServerError, "Failed to load prescription review queue")
 		return
 	}
 	if prescriptions == nil {
@@ -197,8 +330,7 @@ func (h *PrescriptionsHandler) GetByID(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Authorization check: owner, staff, or admin
-	if rx.UserID != authUser.UserID && authUser.Role != models.RoleStaff && authUser.Role != models.RoleAdmin {
+	if rx.UserID != authUser.UserID && authUser.Role != models.RolePharmacist {
 		JSONError(w, http.StatusForbidden, "Access denied")
 		return
 	}
@@ -229,7 +361,7 @@ func (h *PrescriptionsHandler) ServeFile(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	if rx.UserID != authUser.UserID && authUser.Role != models.RoleStaff && authUser.Role != models.RoleAdmin {
+	if rx.UserID != authUser.UserID && authUser.Role != models.RolePharmacist {
 		JSONError(w, http.StatusForbidden, "Access denied")
 		return
 	}
@@ -237,51 +369,13 @@ func (h *PrescriptionsHandler) ServeFile(w http.ResponseWriter, r *http.Request)
 	http.ServeFile(w, r, rx.FilePath)
 }
 
-func (h *PrescriptionsHandler) Review(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	if id == "" {
-		JSONError(w, http.StatusBadRequest, "Prescription ID is required")
-		return
-	}
+var (
+	rawURLRegex = regexp.MustCompile(`https?://[^\s"']+`)
+	rawKeyRegex = regexp.MustCompile(`([?&]key=)[^\s&"']+`)
+)
 
-	authUser, ok := middleware.GetUserFromContext(r.Context())
-	if !ok || authUser == nil {
-		JSONError(w, http.StatusUnauthorized, "Unauthorized")
-		return
-	}
-
-	r.Body = http.MaxBytesReader(w, r.Body, 1024*1024)
-	var req models.ReviewPrescriptionRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		JSONError(w, http.StatusBadRequest, "Invalid request payload")
-		return
-	}
-
-	var status models.ReviewStatus
-	switch strings.ToUpper(strings.TrimSpace(req.Action)) {
-	case "APPROVE":
-		status = models.ReviewApproved
-	case "REJECT":
-		status = models.ReviewRejected
-	default:
-		JSONError(w, http.StatusBadRequest, "Action must be APPROVE or REJECT")
-		return
-	}
-
-	if err := h.store.ReviewPrescription(r.Context(), id, authUser.UserID, status, strings.TrimSpace(req.Note)); err != nil {
-		if errors.Is(err, db.ErrNotFound) {
-			JSONError(w, http.StatusNotFound, "Prescription not found")
-			return
-		}
-		JSONError(w, http.StatusInternalServerError, "Failed to submit review")
-		return
-	}
-
-	rx, err := h.store.GetPrescriptionByID(r.Context(), id)
-	if err != nil {
-		JSONResponse(w, http.StatusOK, map[string]string{"message": "Prescription reviewed successfully"})
-		return
-	}
-
-	JSONResponse(w, http.StatusOK, rx)
+func sanitizeUserFacingError(msg string) string {
+	msg = rawKeyRegex.ReplaceAllString(msg, "${1}[REDACTED]")
+	msg = rawURLRegex.ReplaceAllString(msg, "[redacted-url]")
+	return msg
 }
