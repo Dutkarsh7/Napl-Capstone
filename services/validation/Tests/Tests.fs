@@ -237,6 +237,18 @@ let tests =
                 Expect.isTrue hasWarning "Must flag fentanyl"
             | other -> failwithf "Expected Invalid, got %A" other
 
+        testCase "Invalid: NRx keyword (tramadol) flags no online sale" <| fun () ->
+            let raw = {
+                validSample with
+                    medicines = Some [ { name = Some "Tramadol 50mg Capsule"; dosage = Some "1 cap SOS"; quantity = Some 10 } ]
+            }
+            let result = validatePrescriptionWithDate sampleNow raw
+            match result with
+            | Invalid issues ->
+                let hasNrx = issues |> List.exists (fun i -> i.Field = "medicines[0].name" && i.Reason.Contains("no online sale"))
+                Expect.isTrue hasNrx "Must flag NRx substance tramadol"
+            | other -> failwithf "Expected Invalid, got %A" other
+
         testCase "toResponse correctly maps Valid, Incomplete, and Invalid" <| fun () ->
             let validRes = toResponse (Valid {
                 PatientName = "A"; DoctorName = "B"; DoctorRegNo = "C"; Date = DateTime.UtcNow; Medicines = []

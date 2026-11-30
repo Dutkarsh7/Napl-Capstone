@@ -29,7 +29,7 @@ func GenerateToken(u *models.User, secret string) (string, error) {
 		Email:  u.Email,
 		Role:   u.Role,
 		RegisteredClaims: jwt.RegisteredClaims{
-			ExpiresAt: jwt.NewNumericDate(time.Now().Add(24 * time.Hour)),
+			ExpiresAt: jwt.NewNumericDate(time.Now().Add(7 * 24 * time.Hour)),
 			IssuedAt:  jwt.NewNumericDate(time.Now()),
 			Subject:   u.UserID,
 		},

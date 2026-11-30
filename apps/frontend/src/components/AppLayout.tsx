@@ -14,7 +14,6 @@ import {
 } from '@ant-design/icons';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useAppContext } from '../context/AppContext';
-import { EthicalRxAssistant } from './EthicalRxAssistant';
 
 const { Header, Content, Footer } = Layout;
 
@@ -191,8 +190,6 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
       <Content style={{ padding: '28px 24px', maxWidth: 1200, width: '100%', margin: '0 auto' }}>
         {children}
       </Content>
-
-      <EthicalRxAssistant />
 
       <Footer
         style={{

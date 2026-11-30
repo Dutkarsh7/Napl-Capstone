@@ -1,16 +1,13 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
 import { api } from '../api';
 import { cart } from '../cart';
-import { CartItem, Medicine, ProposedMedicineForReview, ReviewQueueItem, User } from '../types';
-
-const LOCAL_REVIEW_KEY = 'smart_pharmacy_local_review_queue';
+import { CartItem, Medicine, User } from '../types';
 
 interface AppContextValue {
   user: User | null;
   cartItems: CartItem[];
   cartCount: number;
   cartTotal: number;
-  pendingReviewItems: ReviewQueueItem[];
   login: (email: string, password: string) => Promise<User>;
   register: (name: string, email: string, password: string) => Promise<User>;
   logout: () => void;
@@ -18,8 +15,6 @@ interface AppContextValue {
   updateCartQty: (medicineId: string, qty: number) => void;
   removeFromCart: (medicineId: string) => void;
   clearCart: () => void;
-  addToReviewQueue: (proposal: ProposedMedicineForReview) => Promise<ReviewQueueItem>;
-  refreshReviewQueue: () => Promise<void>;
 }
 
 const AppContext = createContext<AppContextValue | undefined>(undefined);
@@ -27,52 +22,33 @@ const AppContext = createContext<AppContextValue | undefined>(undefined);
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(() => api.getCurrentUser());
   const [cartItems, setCartItems] = useState<CartItem[]>(() => cart.getItems());
-  const [pendingReviewItems, setPendingReviewItems] = useState<ReviewQueueItem[]>(() => {
-    try {
-      const saved = localStorage.getItem(LOCAL_REVIEW_KEY);
-      return saved ? JSON.parse(saved) : [];
-    } catch {
-      return [];
-    }
-  });
-
-  const refreshReviewQueue = useCallback(async () => {
-    const current = api.getCurrentUser();
-    if (!current) return;
-    try {
-      const serverItems = await api.getMyReviewQueue();
-      setPendingReviewItems(serverItems);
-      localStorage.setItem(LOCAL_REVIEW_KEY, JSON.stringify(serverItems));
-    } catch {
-      // ignore if offline
-    }
-  }, []);
 
   useEffect(() => {
     const syncCart = () => setCartItems(cart.getItems());
+    const handleExpired = () => setUser(null);
     cart.subscribe(syncCart);
-    refreshReviewQueue();
-  }, [refreshReviewQueue]);
+    window.addEventListener('auth-expired', handleExpired);
 
-  const login = useCallback(
-    async (email: string, password: string) => {
-      const res = await api.login(email, password);
-      setUser(res.user);
-      await refreshReviewQueue();
-      return res.user;
-    },
-    [refreshReviewQueue]
-  );
+    if (api.getCurrentUser()) {
+      api.getMe().then(setUser).catch(() => setUser(api.getCurrentUser()));
+    }
 
-  const register = useCallback(
-    async (name: string, email: string, password: string) => {
-      const res = await api.register(name, email, password);
-      setUser(res.user);
-      await refreshReviewQueue();
-      return res.user;
-    },
-    [refreshReviewQueue]
-  );
+    return () => {
+      window.removeEventListener('auth-expired', handleExpired);
+    };
+  }, []);
+
+  const login = useCallback(async (email: string, password: string) => {
+    const res = await api.login(email, password);
+    setUser(res.user);
+    return res.user;
+  }, []);
+
+  const register = useCallback(async (name: string, email: string, password: string) => {
+    const res = await api.register(name, email, password);
+    setUser(res.user);
+    return res.user;
+  }, []);
 
   const logout = useCallback(() => {
     api.logout();
@@ -99,42 +75,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setCartItems([]);
   }, []);
 
-  const addToReviewQueue = useCallback(async (proposal: ProposedMedicineForReview): Promise<ReviewQueueItem> => {
-    const current = api.getCurrentUser();
-    if (current) {
-      const created = await api.addToReviewQueue(proposal);
-      setPendingReviewItems((prev) => {
-        const next = [created, ...prev];
-        localStorage.setItem(LOCAL_REVIEW_KEY, JSON.stringify(next));
-        return next;
-      });
-      return created;
-    }
-
-    // Guest fallback stored locally until signed in
-    const localItem: ReviewQueueItem = {
-      item_id: `local-${Date.now()}`,
-      user_id: 'guest',
-      student_name: 'Guest User',
-      student_email: '',
-      raw_medicine_input: proposal.rawMedicineInput,
-      suggested_salt_or_composition: proposal.suggestedSaltOrComposition,
-      strength: proposal.strength,
-      quantity: proposal.quantity || 10,
-      user_notes: proposal.userNotes,
-      status: 'PENDING_REVIEW',
-      fsharp_validation_status: 'MANUAL_REVIEW',
-      fsharp_notes: ['Sign in as Demo Student to sync with F# validator & pharmacist'],
-      created_at: new Date().toISOString(),
-    };
-    setPendingReviewItems((prev) => {
-      const next = [localItem, ...prev];
-      localStorage.setItem(LOCAL_REVIEW_KEY, JSON.stringify(next));
-      return next;
-    });
-    return localItem;
-  }, []);
-
   const cartCount = cartItems.reduce((sum, i) => sum + i.quantity, 0);
   const cartTotal = cartItems.reduce((sum, i) => sum + i.medicine.price * i.quantity, 0);
 
@@ -145,7 +85,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         cartItems,
         cartCount,
         cartTotal,
-        pendingReviewItems,
         login,
         register,
         logout,
@@ -153,8 +92,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updateCartQty,
         removeFromCart,
         clearCart,
-        addToReviewQueue,
-        refreshReviewQueue,
       }}
     >
       {children}

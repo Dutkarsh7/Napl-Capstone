@@ -3,8 +3,11 @@ import {
   Alert,
   Button,
   Card,
+  Col,
   Empty,
   Input,
+  Modal,
+  Row,
   Segmented,
   Space,
   Spin,
@@ -14,11 +17,11 @@ import {
   message,
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import { CheckOutlined, CloseOutlined, SolutionOutlined } from '@ant-design/icons';
+import { CheckOutlined, CloseOutlined, EyeOutlined, FilePdfOutlined, SolutionOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../api';
 import { useAppContext } from '../context/AppContext';
-import { Order, OrderItem, Prescription, ReviewQueueItem } from '../types';
+import { Order, OrderItem, Prescription } from '../types';
 
 const { Title, Paragraph, Text } = Typography;
 
@@ -27,8 +30,9 @@ export const PharmacistPage: React.FC = () => {
   const navigate = useNavigate();
   const [filter, setFilter] = useState<'IN_REVIEW' | 'ALL'>('IN_REVIEW');
   const [orders, setOrders] = useState<Order[]>([]);
-  const [reviewQueue, setReviewQueue] = useState<ReviewQueueItem[]>([]);
   const [rxMap, setRxMap] = useState<Record<string, Prescription>>({});
+  const [rxFileMap, setRxFileMap] = useState<Record<string, { url: string; contentType: string }>>({});
+  const [previewModal, setPreviewModal] = useState<{ rx: Prescription; file?: { url: string; contentType: string } } | null>(null);
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [submittingId, setSubmittingId] = useState<string | null>(null);
@@ -38,25 +42,27 @@ export const PharmacistPage: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      const [orderList, rqList] = await Promise.all([
-        api.getAllOrders(filter === 'IN_REVIEW' ? 'IN_REVIEW' : ''),
-        api.getAllReviewQueue(filter === 'IN_REVIEW' ? 'PENDING_REVIEW' : ''),
-      ]);
-      setOrders(orderList);
-      setReviewQueue(rqList);
+      const list = await api.getAllOrders(filter === 'IN_REVIEW' ? 'IN_REVIEW' : '');
+      setOrders(list);
 
-      const rxIds = Array.from(new Set(orderList.map((o) => o.prescription_id).filter((id): id is string => !!id)));
+      const rxIds = Array.from(new Set(list.map((o) => o.prescription_id).filter((id): id is string => !!id)));
       const map: Record<string, Prescription> = {};
+      const fileMap: Record<string, { url: string; contentType: string }> = {};
       await Promise.all(
         rxIds.map(async (id) => {
           try {
             map[id] = await api.getPrescription(id);
+            fileMap[id] = await api.fetchPrescriptionFileBlob(id);
           } catch {
-            // ignore missing rx
+            // ignore missing rx or file
           }
         })
       );
       setRxMap(map);
+      setRxFileMap((prev) => {
+        Object.values(prev).forEach((entry) => URL.revokeObjectURL(entry.url));
+        return fileMap;
+      });
     } catch (err: any) {
       setError(err.message || 'Failed to load pharmacist queue');
     } finally {
@@ -102,24 +108,6 @@ export const PharmacistPage: React.FC = () => {
       await loadOrders();
     } catch (err: any) {
       message.error(err.message || 'Review submission failed');
-    } finally {
-      setSubmittingId(null);
-    }
-  };
-
-  const handleQueueReview = async (itemId: string, action: 'APPROVE' | 'REJECT') => {
-    const note = (notes[itemId] || '').trim();
-    if (action === 'REJECT' && !note) {
-      message.warning('Please enter a reason before rejecting a proposed medicine.');
-      return;
-    }
-    setSubmittingId(itemId);
-    try {
-      await api.reviewQueueItem(itemId, action, note || 'Approved by pharmacist');
-      message.success(action === 'APPROVE' ? 'Proposed medicine approved' : 'Proposed medicine rejected');
-      await loadOrders();
-    } catch (err: any) {
-      message.error(err.message || 'Failed to review item');
     } finally {
       setSubmittingId(null);
     }
@@ -175,7 +163,7 @@ export const PharmacistPage: React.FC = () => {
             Pharmacist Review Mode
           </Title>
           <Paragraph type="secondary" style={{ marginBottom: 0 }}>
-            Inspect student cart orders and AI Assistant medicine proposals, check F# rule verdicts, and approve or reject.
+            Inspect student cart orders, check attached prescription transcriptions &amp; F# rule verdicts, and approve or reject.
           </Paragraph>
         </div>
         <Segmented
@@ -190,78 +178,17 @@ export const PharmacistPage: React.FC = () => {
 
       {error && <Alert type="error" showIcon message={error} />}
 
-      {/* AI Proposed Medicines Queue */}
-      {reviewQueue.length > 0 && (
-        <Card title="AI Assistant Proposed Medicines (Pending Review)" style={{ border: '1px solid #99F6E4' }}>
-          <Space direction="vertical" size={14} style={{ width: '100%' }}>
-            {reviewQueue.map((item) => (
-              <Card key={item.item_id} size="small" style={{ background: '#F8FAFC' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
-                  <div>
-                    <Text strong>{item.raw_medicine_input}</Text> &rarr;{' '}
-                    <Text className="mono" style={{ color: '#0F766E' }}>
-                      {item.suggested_salt_or_composition || 'Verify salt'} ({item.strength}, QTY {item.quantity})
-                    </Text>
-                    <div style={{ fontSize: 12, color: '#64748B' }}>
-                      Student: {item.student_name || item.student_email} &middot; Notes: {item.user_notes || 'None'}
-                    </div>
-                  </div>
-                  <Space>
-                    <Tag color={item.fsharp_validation_status === 'VALID' ? 'green' : 'orange'} className="mono">
-                      F#: {item.fsharp_validation_status}
-                    </Tag>
-                    <Tag color={item.status === 'APPROVED' ? 'green' : item.status === 'REJECTED' ? 'red' : 'gold'} className="mono">
-                      {item.status}
-                    </Tag>
-                  </Space>
-                </div>
-
-                {item.status === 'PENDING_REVIEW' ? (
-                  <Space.Compact style={{ width: '100%' }}>
-                    <Input
-                      placeholder="Pharmacist verification note..."
-                      value={notes[item.item_id] || ''}
-                      onChange={(e) => setNotes({ ...notes, [item.item_id]: e.target.value })}
-                    />
-                    <Button
-                      danger
-                      icon={<CloseOutlined />}
-                      loading={submittingId === item.item_id}
-                      onClick={() => handleQueueReview(item.item_id, 'REJECT')}
-                    >
-                      Reject
-                    </Button>
-                    <Button
-                      type="primary"
-                      icon={<CheckOutlined />}
-                      loading={submittingId === item.item_id}
-                      onClick={() => handleQueueReview(item.item_id, 'APPROVE')}
-                    >
-                      Approve
-                    </Button>
-                  </Space.Compact>
-                ) : (
-                  <Text type="secondary" style={{ fontSize: 12 }}>
-                    Reviewed by {item.reviewed_by}: {item.review_note}
-                  </Text>
-                )}
-              </Card>
-            ))}
-          </Space>
-        </Card>
-      )}
-
       {loading ? (
         <Card style={{ textAlign: 'center', padding: 48 }}>
           <Spin />
         </Card>
-      ) : orders.length === 0 && reviewQueue.length === 0 ? (
+      ) : orders.length === 0 ? (
         <Card>
           <Empty
             image={<SolutionOutlined style={{ fontSize: 40, color: '#0F766E' }} />}
             description={
               filter === 'IN_REVIEW'
-                ? 'No orders or AI proposals pending review.'
+                ? 'No orders pending review. Orders placed by students will appear here.'
                 : 'No orders submitted yet.'
             }
           />
@@ -313,35 +240,128 @@ export const PharmacistPage: React.FC = () => {
                   style={{ marginBottom: 14 }}
                 />
 
-                {attachedRx && (
-                  <Card
-                    size="small"
-                    style={{ background: '#F8FAFC', marginBottom: 14 }}
-                    title={
-                      <span className="mono" style={{ fontSize: 12 }}>
-                        ATTACHED PRESCRIPTION #{attachedRx.prescription_id.substring(0, 8)}
-                      </span>
-                    }
-                    extra={
-                      <Tag
-                        color={
-                          attachedRx.validation_status === 'VALID'
-                            ? 'green'
-                            : attachedRx.validation_status === 'INVALID'
-                            ? 'red'
-                            : 'orange'
-                        }
-                        className="mono"
-                      >
-                        F# VALIDATION: {attachedRx.validation_status}
-                      </Tag>
-                    }
-                  >
-                    <div className="clinical-ocr-box" style={{ maxHeight: 140 }}>
-                      {attachedRx.extracted_text || '(No transcription)'}
-                    </div>
-                  </Card>
-                )}
+                {attachedRx && (() => {
+                  const rxFile = rxFileMap[attachedRx.prescription_id];
+                  const isPdf = rxFile?.contentType?.includes('pdf') || attachedRx.file_path.toLowerCase().endsWith('.pdf');
+                  return (
+                    <Card
+                      size="small"
+                      style={{ background: '#F8FAFC', marginBottom: 14 }}
+                      title={
+                        <span className="mono" style={{ fontSize: 12 }}>
+                          ATTACHED PRESCRIPTION #{attachedRx.prescription_id.substring(0, 8)}
+                        </span>
+                      }
+                      extra={
+                        <Space size={8}>
+                          <Tag
+                            color={
+                              attachedRx.validation_status === 'VALID'
+                                ? 'green'
+                                : attachedRx.validation_status === 'INVALID'
+                                ? 'red'
+                                : 'orange'
+                            }
+                            className="mono"
+                          >
+                            F# VALIDATION: {attachedRx.validation_status}
+                          </Tag>
+                          {rxFile && (
+                            <Button
+                              size="small"
+                              icon={<EyeOutlined />}
+                              onClick={() => setPreviewModal({ rx: attachedRx, file: rxFile })}
+                            >
+                              Zoom Original
+                            </Button>
+                          )}
+                        </Space>
+                      }
+                    >
+                      {attachedRx.validation_notes && attachedRx.validation_notes.length > 0 && (
+                        <Alert
+                          type="warning"
+                          showIcon
+                          message={
+                            <span className="mono" style={{ fontSize: 12 }}>
+                              {attachedRx.validation_notes.join(' | ')}
+                            </span>
+                          }
+                          style={{ marginBottom: 12 }}
+                        />
+                      )}
+
+                      <Row gutter={[14, 14]}>
+                        <Col xs={24} md={10}>
+                          <div className="mono" style={{ fontSize: 11, color: '#64748B', marginBottom: 6 }}>
+                            ORIGINAL UPLOADED PRESCRIPTION
+                          </div>
+                          {rxFile ? (
+                            isPdf ? (
+                              <div
+                                style={{
+                                  border: '1px solid #E2E8F0',
+                                  borderRadius: 6,
+                                  background: '#FFFFFF',
+                                  padding: 20,
+                                  textAlign: 'center',
+                                }}
+                              >
+                                <FilePdfOutlined style={{ fontSize: 32, color: '#B91C1C', marginBottom: 8 }} />
+                                <div style={{ fontSize: 12.5, marginBottom: 10 }}>Uploaded PDF Prescription</div>
+                                <Button
+                                  size="small"
+                                  type="primary"
+                                  icon={<EyeOutlined />}
+                                  onClick={() => setPreviewModal({ rx: attachedRx, file: rxFile })}
+                                >
+                                  Open PDF Viewer
+                                </Button>
+                              </div>
+                            ) : (
+                              <img
+                                src={rxFile.url}
+                                alt="Original uploaded prescription"
+                                onClick={() => setPreviewModal({ rx: attachedRx, file: rxFile })}
+                                style={{
+                                  width: '100%',
+                                  maxHeight: 200,
+                                  objectFit: 'contain',
+                                  background: '#FFFFFF',
+                                  border: '1px solid #E2E8F0',
+                                  borderRadius: 6,
+                                  cursor: 'zoom-in',
+                                  padding: 4,
+                                }}
+                              />
+                            )
+                          ) : (
+                            <div
+                              style={{
+                                border: '1px dashed #CBD5E1',
+                                borderRadius: 6,
+                                padding: 20,
+                                textAlign: 'center',
+                                color: '#64748B',
+                                fontSize: 12,
+                              }}
+                            >
+                              Original file preview unavailable
+                            </div>
+                          )}
+                        </Col>
+                        <Col xs={24} md={14}>
+                          <div className="mono" style={{ fontSize: 11, color: '#64748B', marginBottom: 6 }}>
+                            GEMINI AI TRANSCRIPTION (CROSS-CHECK WITH ORIGINAL)
+                          </div>
+                          <div className="clinical-ocr-box" style={{ maxHeight: 200 }}>
+                            {attachedRx.extracted_text || '(No transcription)'}
+                          </div>
+                        </Col>
+                      </Row>
+                    </Card>
+                  );
+                })()}
 
                 {order.status === 'IN_REVIEW' ? (
                   <div>
@@ -386,6 +406,59 @@ export const PharmacistPage: React.FC = () => {
           })}
         </Space>
       )}
+
+      {/* Full-Size Original Prescription Modal */}
+      <Modal
+        open={!!previewModal}
+        onCancel={() => setPreviewModal(null)}
+        width={860}
+        title={
+          previewModal
+            ? `Original Prescription #${previewModal.rx.prescription_id.substring(0, 8)}`
+            : 'Original Prescription'
+        }
+        footer={[
+          <Button key="close" type="primary" onClick={() => setPreviewModal(null)}>
+            Close Preview
+          </Button>,
+        ]}
+      >
+        {previewModal?.file && (
+          <Row gutter={[16, 16]} style={{ marginTop: 12 }}>
+            <Col xs={24} md={13}>
+              {previewModal.file.contentType.includes('pdf') ||
+              previewModal.rx.file_path.toLowerCase().endsWith('.pdf') ? (
+                <iframe
+                  src={previewModal.file.url}
+                  title="Prescription PDF"
+                  style={{ width: '100%', height: 480, border: '1px solid #E2E8F0', borderRadius: 6 }}
+                />
+              ) : (
+                <img
+                  src={previewModal.file.url}
+                  alt="Full original prescription"
+                  style={{
+                    width: '100%',
+                    maxHeight: 520,
+                    objectFit: 'contain',
+                    background: '#F8FAFC',
+                    border: '1px solid #E2E8F0',
+                    borderRadius: 6,
+                  }}
+                />
+              )}
+            </Col>
+            <Col xs={24} md={11}>
+              <Text strong style={{ display: 'block', marginBottom: 6 }}>
+                Gemini AI Transcription
+              </Text>
+              <div className="clinical-ocr-box" style={{ maxHeight: 460 }}>
+                {previewModal.rx.extracted_text || '(No transcription)'}
+              </div>
+            </Col>
+          </Row>
+        )}
+      </Modal>
     </Space>
   );
 };

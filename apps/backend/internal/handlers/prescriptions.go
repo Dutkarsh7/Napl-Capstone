@@ -245,6 +245,9 @@ func (h *PrescriptionsHandler) processWithGeminiAndFSharp(ctx context.Context, r
 			qty = 10
 		}
 
+		isNRx := item.IsNRx || models.IsNRxSubstance(ethicalName, genericSalt) || models.IsNRxSubstance(item.PrescribedName, "")
+		requiresRx := item.RequiresRx || isNRx
+
 		alt := models.EthicalAlternative{
 			PrescribedName:        item.PrescribedName,
 			MedicineType:          item.MedicineType,
@@ -254,7 +257,8 @@ func (h *PrescriptionsHandler) processWithGeminiAndFSharp(ctx context.Context, r
 			Quantity:              qty,
 			EstimatedBrandedPrice: item.EstimatedBrandedPrice,
 			EthicalPrice:          ethicalPrice,
-			RequiresRx:            item.RequiresRx,
+			RequiresRx:            requiresRx,
+			IsNRx:                 isNRx,
 			Description:           item.Description,
 		}
 
@@ -262,6 +266,9 @@ func (h *PrescriptionsHandler) processWithGeminiAndFSharp(ctx context.Context, r
 		if findErr == nil && existing != nil {
 			alt.CatalogueMedicineID = existing.MedicineID
 			alt.AddedToCatalogue = false
+			if existing.IsNRx {
+				alt.IsNRx = true
+			}
 		} else {
 			desc := strings.TrimSpace(item.Description)
 			if desc == "" {
@@ -273,7 +280,8 @@ func (h *PrescriptionsHandler) processWithGeminiAndFSharp(ctx context.Context, r
 				Description: desc,
 				Price:       ethicalPrice,
 				StockQty:    50,
-				RequiresRx:  item.RequiresRx,
+				RequiresRx:  requiresRx,
+				IsNRx:       isNRx,
 				IsEthical:   true,
 				SourceBrand: item.PrescribedName,
 				CreatedAt:   time.Now().UTC(),

@@ -31,6 +31,7 @@ type ExtractedMedicineItem struct {
 	EstimatedBrandedPrice float64 `json:"estimated_branded_price"`
 	EthicalPrice          float64 `json:"ethical_price"`
 	RequiresRx            bool    `json:"requires_rx"`
+	IsNRx                 bool    `json:"is_nrx"`
 	Description           string  `json:"description"`
 }
 
@@ -105,11 +106,12 @@ Tasks:
       "estimated_branded_price": 220.0,
       "ethical_price": 45.0,
       "requires_rx": true,
+      "is_nrx": false,
       "description": "Short clinical usage summary and ethical generic equivalence note"
     }
   ]
 }
-If a quantity is not visible, use 10 as a standard strip count. Never invent a patient or doctor name if not present on the document; return null instead.`
+Set "is_nrx": true if the drug is an NRx / Schedule-X narcotic or psychotropic controlled substance (e.g., Tramadol, Codeine, Morphine, Fentanyl, Zolpidem, Alprazolam, Clonazepam, Diazepam, Ketamine). If a quantity is not visible, use 10 as a standard strip count. Never invent a patient or doctor name if not present on the document; return null instead.`
 
 type geminiRequest struct {
 	Contents         []geminiContent        `json:"contents"`

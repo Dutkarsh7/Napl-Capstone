@@ -20,7 +20,6 @@ type MemoryStore struct {
 	medicines     map[string]*models.Medicine
 	prescriptions map[string]*models.Prescription
 	orders        map[string]*models.Order
-	reviewQueue   map[string]*models.ReviewQueueItem
 }
 
 func NewMemoryStore() *MemoryStore {
@@ -30,7 +29,6 @@ func NewMemoryStore() *MemoryStore {
 		medicines:     make(map[string]*models.Medicine),
 		prescriptions: make(map[string]*models.Prescription),
 		orders:        make(map[string]*models.Order),
-		reviewQueue:   make(map[string]*models.ReviewQueueItem),
 	}
 }
 
@@ -178,6 +176,10 @@ func (m *MemoryStore) CreateMedicine(ctx context.Context, med *models.Medicine) 
 	if med.MedicineID == "" {
 		med.MedicineID = uuid.NewString()
 	}
+	if med.IsNRx || models.IsNRxSubstance(med.Name, med.GenericName) {
+		med.IsNRx = true
+		med.RequiresRx = true
+	}
 	if med.CreatedAt.IsZero() {
 		med.CreatedAt = time.Now().UTC()
 	}
@@ -273,6 +275,9 @@ func (m *MemoryStore) CreateOrder(ctx context.Context, userID string, prescripti
 		med, exists := m.medicines[medID]
 		if !exists {
 			return nil, fmt.Errorf("%w: medicine %s", ErrNotFound, medID)
+		}
+		if med.IsNRx || models.IsNRxSubstance(med.Name, med.GenericName) {
+			return nil, fmt.Errorf("%w: %s", ErrNRxNotSoldOnline, med.Name)
 		}
 		if med.StockQty < qty {
 			return nil, fmt.Errorf("%w: %s (available %d, requested %d)", ErrInsufficientStock, med.Name, med.StockQty, qty)
@@ -386,6 +391,9 @@ func (m *MemoryStore) ReviewOrder(ctx context.Context, orderID string, pharmacis
 			if !ok {
 				return nil, fmt.Errorf("%w: medicine %s", ErrNotFound, it.MedicineID)
 			}
+			if med.IsNRx || models.IsNRxSubstance(med.Name, med.GenericName) {
+				return nil, fmt.Errorf("%w: %s", ErrNRxNotSoldOnline, med.Name)
+			}
 			if med.StockQty < it.Quantity {
 				return nil, fmt.Errorf("%w: %s (available %d, requested %d)", ErrInsufficientStock, med.Name, med.StockQty, it.Quantity)
 			}
@@ -406,88 +414,5 @@ func (m *MemoryStore) ReviewOrder(ctx context.Context, orderID string, pharmacis
 	ord.UpdatedAt = time.Now().UTC()
 
 	cp := *ord
-	return &cp, nil
-}
-
-// Review Queue (AI Assistant Proposed Medicines)
-
-func (m *MemoryStore) CreateReviewQueueItem(ctx context.Context, item *models.ReviewQueueItem) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	if item.ItemID == "" {
-		item.ItemID = uuid.NewString()
-	}
-	if item.CreatedAt.IsZero() {
-		item.CreatedAt = time.Now().UTC()
-	}
-	if item.Status == "" {
-		item.Status = models.ReviewQueuePending
-	}
-	if u, ok := m.users[item.UserID]; ok {
-		item.StudentName = u.Name
-		item.StudentEmail = u.Email
-	}
-	cp := *item
-	m.reviewQueue[item.ItemID] = &cp
-	return nil
-}
-
-func (m *MemoryStore) ListReviewQueueByUser(ctx context.Context, userID string) ([]models.ReviewQueueItem, error) {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-
-	var list []models.ReviewQueueItem
-	for _, it := range m.reviewQueue {
-		if it.UserID == userID {
-			list = append(list, *it)
-		}
-	}
-	sort.Slice(list, func(i, j int) bool {
-		return list[i].CreatedAt.After(list[j].CreatedAt)
-	})
-	return list, nil
-}
-
-func (m *MemoryStore) ListAllReviewQueue(ctx context.Context, statusFilter string) ([]models.ReviewQueueItem, error) {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-
-	filter := strings.ToUpper(strings.TrimSpace(statusFilter))
-	var list []models.ReviewQueueItem
-	for _, it := range m.reviewQueue {
-		if filter != "" && string(it.Status) != filter {
-			continue
-		}
-		list = append(list, *it)
-	}
-	sort.Slice(list, func(i, j int) bool {
-		return list[i].CreatedAt.After(list[j].CreatedAt)
-	})
-	return list, nil
-}
-
-func (m *MemoryStore) ReviewQueueAction(ctx context.Context, itemID string, pharmacistName string, approve bool, note string) (*models.ReviewQueueItem, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	it, exists := m.reviewQueue[itemID]
-	if !exists {
-		return nil, ErrNotFound
-	}
-	if it.Status != models.ReviewQueuePending {
-		return nil, ErrAlreadyReviewed
-	}
-	if approve {
-		it.Status = models.ReviewQueueApproved
-		if note == "" {
-			note = "Approved by pharmacist"
-		}
-	} else {
-		it.Status = models.ReviewQueueRejected
-	}
-	it.ReviewedBy = pharmacistName
-	it.ReviewNote = note
-	cp := *it
 	return &cp, nil
 }

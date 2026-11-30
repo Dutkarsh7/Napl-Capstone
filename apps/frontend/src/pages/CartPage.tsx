@@ -31,7 +31,15 @@ export const CartPage: React.FC = () => {
 
   useEffect(() => {
     if (user) {
-      api.getMyPrescriptions().then(setPrescriptions).catch(() => setPrescriptions([]));
+      api
+        .getMyPrescriptions()
+        .then((list) => {
+          setPrescriptions(list);
+          if (list.length > 0) {
+            setSelectedRxId((prev) => prev ?? list[0].prescription_id);
+          }
+        })
+        .catch(() => setPrescriptions([]));
     }
   }, [user]);
 
@@ -97,6 +105,8 @@ export const CartPage: React.FC = () => {
     );
   }
 
+  const hasNRx = cartItems.some((item) => !!item.medicine.is_nrx);
+
   const columns: ColumnsType<CartItem> = [
     {
       title: 'Medicine',
@@ -118,6 +128,11 @@ export const CartPage: React.FC = () => {
           <Tag color={record.medicine.requires_rx ? 'red' : 'green'} className="mono">
             {record.medicine.requires_rx ? 'RX' : 'OTC'}
           </Tag>
+          {record.medicine.is_nrx && (
+            <Tag color="purple" className="mono">
+              NRX · NO ONLINE SALE
+            </Tag>
+          )}
           {record.medicine.is_ethical && (
             <Tag color="cyan" className="mono">
               ETHICAL GENERIC
@@ -181,6 +196,15 @@ export const CartPage: React.FC = () => {
       </div>
 
       {error && <Alert type="error" showIcon message={error} />}
+
+      {hasNRx && (
+        <Alert
+          type="error"
+          showIcon
+          message="NRx / Schedule-X Controlled Medicine in Cart"
+          description="NRx medicines cannot be sold online. Remove NRx item(s) to place an online order; obtain them in person at the pharmacy counter with an original physical prescription."
+        />
+      )}
 
       <Card style={{ border: '1px solid #E2E8F0' }}>
         <Table
@@ -248,7 +272,7 @@ export const CartPage: React.FC = () => {
               size="middle"
               icon={<CheckCircleOutlined />}
               loading={submitting}
-              disabled={!user}
+              disabled={!user || hasNRx}
               onClick={handlePlaceOrder}
             >
               Place Order for Pharmacist Review

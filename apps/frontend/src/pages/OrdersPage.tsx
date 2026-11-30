@@ -5,12 +5,12 @@ import { PlusOutlined, ShoppingOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../api';
 import { useAppContext } from '../context/AppContext';
-import { Order, OrderItem, ReviewQueueItem } from '../types';
+import { Order, OrderItem } from '../types';
 
 const { Title, Paragraph, Text } = Typography;
 
 export const OrdersPage: React.FC = () => {
-  const { user, pendingReviewItems, refreshReviewQueue } = useAppContext();
+  const { user } = useAppContext();
   const navigate = useNavigate();
   const [orders, setOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState(true);
@@ -21,13 +21,12 @@ export const OrdersPage: React.FC = () => {
       navigate('/login');
       return;
     }
-    refreshReviewQueue();
     api
       .getMyOrders()
       .then((list) => setOrders(list))
       .catch((err) => setError(err.message || 'Failed to load orders'))
       .finally(() => setLoading(false));
-  }, [user, navigate, refreshReviewQueue]);
+  }, [user, navigate]);
 
   const itemColumns: ColumnsType<OrderItem> = [
     {
@@ -75,101 +74,21 @@ export const OrdersPage: React.FC = () => {
     },
   ];
 
-  const reviewQueueColumns: ColumnsType<ReviewQueueItem> = [
-    {
-      title: 'Requested Medicine',
-      key: 'raw',
-      render: (_, it) => (
-        <div>
-          <Text strong>{it.raw_medicine_input}</Text>
-          {it.user_notes && (
-            <div style={{ fontSize: 12, color: '#64748B' }}>{it.user_notes}</div>
-          )}
-        </div>
-      ),
-    },
-    {
-      title: 'Suggested Generic Salt',
-      dataIndex: 'suggested_salt_or_composition',
-      key: 'salt',
-      render: (val) => <Text className="mono" style={{ fontSize: 12 }}>{val || 'Pending verification'}</Text>,
-    },
-    {
-      title: 'Strength & Qty',
-      key: 'dosage',
-      render: (_, it) => (
-        <Text className="mono" style={{ fontSize: 12 }}>
-          {it.strength || 'Standard'} &middot; QTY {it.quantity}
-        </Text>
-      ),
-    },
-    {
-      title: 'F# Rule Check',
-      key: 'fsharp',
-      render: (_, it) => {
-        const c =
-          it.fsharp_validation_status === 'VALID'
-            ? 'green'
-            : it.fsharp_validation_status === 'INVALID'
-            ? 'red'
-            : 'orange';
-        return (
-          <Tag color={c} className="mono">
-            {it.fsharp_validation_status}
-          </Tag>
-        );
-      },
-    },
-    {
-      title: 'Review Status',
-      key: 'status',
-      render: (_, it) => {
-        const c = it.status === 'APPROVED' ? 'green' : it.status === 'REJECTED' ? 'red' : 'gold';
-        return (
-          <div>
-            <Tag color={c} className="mono">
-              {it.status}
-            </Tag>
-            {it.review_note && (
-              <div style={{ fontSize: 12, color: '#475569', marginTop: 4 }}>{it.review_note}</div>
-            )}
-          </div>
-        );
-      },
-    },
-  ];
-
   return (
     <Space direction="vertical" size={20} style={{ width: '100%', maxWidth: 960, margin: '0 auto' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
         <div>
           <Title level={2} style={{ marginBottom: 4 }}>
-            My Orders &amp; Pending Review Queue
+            My Orders
           </Title>
           <Paragraph type="secondary" style={{ marginBottom: 0 }}>
-            Track cart orders and AI Assistant medicine proposals awaiting licensed pharmacist verification.
+            Track orders submitted from your cart and review licensed pharmacist approval decisions.
           </Paragraph>
         </div>
         <Button type="primary" icon={<PlusOutlined />} onClick={() => navigate('/catalogue')}>
           Browse Catalogue
         </Button>
       </div>
-
-      {pendingReviewItems.length > 0 && (
-        <Card
-          title="AI Assistant Proposed Medicines (Pending Review Queue)"
-          style={{ border: '1px solid #99F6E4' }}
-        >
-          <Table
-            rowKey="item_id"
-            columns={reviewQueueColumns}
-            dataSource={pendingReviewItems}
-            pagination={false}
-            size="small"
-            scroll={{ x: 680 }}
-          />
-        </Card>
-      )}
 
       {error && <Alert type="error" showIcon message={error} />}
 
@@ -181,7 +100,7 @@ export const OrdersPage: React.FC = () => {
         <Card>
           <Empty
             image={<ShoppingOutlined style={{ fontSize: 40, color: '#64748B' }} />}
-            description="No cart orders placed yet. Add medicines to your cart to submit an order."
+            description="No orders placed yet. Add medicines to your cart to submit an order."
           >
             <Button type="primary" onClick={() => navigate('/catalogue')}>
               Open Medicines Catalogue

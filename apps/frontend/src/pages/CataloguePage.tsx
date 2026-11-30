@@ -220,6 +220,7 @@ export const CataloguePage: React.FC = () => {
         <Row gutter={[16, 16]}>
           {medicines.map((med) => {
             const outOfStock = med.stock_qty <= 0;
+            const isNRx = !!med.is_nrx;
             return (
               <Col xs={24} sm={12} lg={8} xl={6} key={med.medicine_id}>
                 <Card
@@ -228,9 +229,9 @@ export const CataloguePage: React.FC = () => {
                   style={{ height: '100%', display: 'flex', flexDirection: 'column', border: '1px solid #E2E8F0' }}
                   styles={{ body: { flex: 1, display: 'flex', flexDirection: 'column', padding: 18 } }}
                 >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-                    <Tag color={med.requires_rx ? 'red' : 'green'} className="mono" style={{ marginInlineEnd: 0 }}>
-                      {med.requires_rx ? 'RX' : 'OTC'}
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, gap: 6, flexWrap: 'wrap' }}>
+                    <Tag color={isNRx ? 'purple' : med.requires_rx ? 'red' : 'green'} className="mono" style={{ marginInlineEnd: 0 }}>
+                      {isNRx ? 'NRX · NO ONLINE SALE' : med.requires_rx ? 'RX' : 'OTC'}
                     </Tag>
                     {med.is_ethical ? (
                       <Tag color="cyan" className="mono" style={{ marginInlineEnd: 0 }}>
@@ -288,15 +289,16 @@ export const CataloguePage: React.FC = () => {
                       <Button
                         size="small"
                         type="primary"
-                        disabled={outOfStock}
+                        disabled={outOfStock || isNRx}
                         icon={<PlusOutlined />}
                         onClick={(e) => {
                           e.stopPropagation();
+                          if (isNRx) return;
                           addToCart(med, 1);
                           message.success(`Added ${med.name} to cart`);
                         }}
                       >
-                        Cart
+                        {isNRx ? 'In-Person' : 'Cart'}
                       </Button>
                     </Space>
                   </div>
@@ -331,56 +333,71 @@ export const CataloguePage: React.FC = () => {
           <Button
             key="add"
             type="primary"
-            disabled={!selectedMed || selectedMed.stock_qty <= 0}
+            disabled={!selectedMed || selectedMed.stock_qty <= 0 || !!selectedMed.is_nrx}
             icon={<PlusOutlined />}
             onClick={() => {
-              if (selectedMed) {
+              if (selectedMed && !selectedMed.is_nrx) {
                 addToCart(selectedMed, 1);
                 message.success(`Added ${selectedMed.name} to cart`);
                 setSelectedMed(null);
               }
             }}
           >
-            Add to Cart
+            {selectedMed?.is_nrx ? 'No Online Sale (NRx)' : 'Add to Cart'}
           </Button>,
         ]}
       >
         {selectedMed && (
-          <Descriptions bordered size="small" column={1} style={{ marginTop: 12 }}>
-            <Descriptions.Item label="Active Salt / Composition">
-              <Text className="mono" strong>
-                {selectedMed.generic_name}
-              </Text>
-            </Descriptions.Item>
-            <Descriptions.Item label="Classification">
-              <Space>
-                <Tag color={selectedMed.requires_rx ? 'red' : 'green'} className="mono">
-                  {selectedMed.requires_rx ? 'RX REQUIRED' : 'OTC'}
-                </Tag>
-                {selectedMed.is_ethical && (
-                  <Tag color="cyan" className="mono">
-                    ETHICAL GENERIC
-                  </Tag>
-                )}
-              </Space>
-            </Descriptions.Item>
-            {selectedMed.source_brand && (
-              <Descriptions.Item label="Equivalent For Brand">
-                <Text className="mono">{selectedMed.source_brand}</Text>
-              </Descriptions.Item>
+          <Space direction="vertical" size={12} style={{ width: '100%', marginTop: 12 }}>
+            {selectedMed.is_nrx && (
+              <Alert
+                type="error"
+                showIcon
+                message="NRx / Schedule-X Controlled Medicine — No Online Sale"
+                description="Online ordering and delivery are blocked for NRx / narcotic & psychotropic medicines. Visit the pharmacy counter in person with a valid original prescription."
+              />
             )}
-            <Descriptions.Item label="Price (₹ INR)">
-              <Text strong className="mono" style={{ color: '#0F766E', fontSize: 16 }}>
-                ₹{selectedMed.price.toFixed(2)}
-              </Text>
-            </Descriptions.Item>
-            <Descriptions.Item label="Available Stock">
-              <Text className="mono">{selectedMed.stock_qty} units</Text>
-            </Descriptions.Item>
-            <Descriptions.Item label="Clinical Description">
-              {selectedMed.description || 'Standard pharmaceutical grade preparation.'}
-            </Descriptions.Item>
-          </Descriptions>
+            <Descriptions bordered size="small" column={1}>
+              <Descriptions.Item label="Active Salt / Composition">
+                <Text className="mono" strong>
+                  {selectedMed.generic_name}
+                </Text>
+              </Descriptions.Item>
+              <Descriptions.Item label="Classification">
+                <Space wrap>
+                  <Tag color={selectedMed.requires_rx ? 'red' : 'green'} className="mono">
+                    {selectedMed.requires_rx ? 'RX REQUIRED' : 'OTC'}
+                  </Tag>
+                  {selectedMed.is_nrx && (
+                    <Tag color="purple" className="mono">
+                      NRX · NO ONLINE SALE
+                    </Tag>
+                  )}
+                  {selectedMed.is_ethical && (
+                    <Tag color="cyan" className="mono">
+                      ETHICAL GENERIC
+                    </Tag>
+                  )}
+                </Space>
+              </Descriptions.Item>
+              {selectedMed.source_brand && (
+                <Descriptions.Item label="Equivalent For Brand">
+                  <Text className="mono">{selectedMed.source_brand}</Text>
+                </Descriptions.Item>
+              )}
+              <Descriptions.Item label="Price (₹ INR)">
+                <Text strong className="mono" style={{ color: '#0F766E', fontSize: 16 }}>
+                  ₹{selectedMed.price.toFixed(2)}
+                </Text>
+              </Descriptions.Item>
+              <Descriptions.Item label="Available Stock">
+                <Text className="mono">{selectedMed.stock_qty} units</Text>
+              </Descriptions.Item>
+              <Descriptions.Item label="Clinical Description">
+                {selectedMed.description || 'Standard pharmaceutical grade preparation.'}
+              </Descriptions.Item>
+            </Descriptions>
+          </Space>
         )}
       </Modal>
     </Space>

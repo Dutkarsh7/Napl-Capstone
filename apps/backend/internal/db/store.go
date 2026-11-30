@@ -12,6 +12,7 @@ var (
 	ErrConflict          = errors.New("record already exists")
 	ErrInsufficientStock = errors.New("insufficient stock for medicine")
 	ErrAlreadyReviewed   = errors.New("order has already been reviewed")
+	ErrNRxNotSoldOnline  = errors.New("NRx / Schedule-X controlled medicines cannot be sold online")
 )
 
 type Store interface {
@@ -38,12 +39,6 @@ type Store interface {
 	ListOrdersByUser(ctx context.Context, userID string) ([]models.Order, error)
 	ListAllOrders(ctx context.Context, statusFilter string) ([]models.Order, error)
 	ReviewOrder(ctx context.Context, orderID string, pharmacistName string, approve bool, note string) (*models.Order, error)
-
-	// AI Proposed Medicines Pending Review Queue
-	CreateReviewQueueItem(ctx context.Context, item *models.ReviewQueueItem) error
-	ListReviewQueueByUser(ctx context.Context, userID string) ([]models.ReviewQueueItem, error)
-	ListAllReviewQueue(ctx context.Context, statusFilter string) ([]models.ReviewQueueItem, error)
-	ReviewQueueAction(ctx context.Context, itemID string, pharmacistName string, approve bool, note string) (*models.ReviewQueueItem, error)
 
 	Close()
 }

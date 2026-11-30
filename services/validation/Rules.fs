@@ -13,9 +13,18 @@ module PrescriptionRules =
         "ketamine"
         "methadone"
         "codeine"
+        "tramadol"
+        "zolpidem"
+        "alprazolam"
+        "diazepam"
+        "clonazepam"
+        "lorazepam"
+        "tapentadol"
+        "buprenorphine"
         "controlled"
         "hydrocodone"
         "hydromorphone"
+        "nrx"
     ]
 
     let isBlank (s: string option) =
@@ -94,7 +103,7 @@ module PrescriptionRules =
                         let lower = trimmed.ToLowerInvariant()
                         for keyword in restrictedKeywords do
                             if lower.Contains(keyword) then
-                                issues <- { Field = sprintf "%s.name" medIdxName; Reason = sprintf "Controlled substance '%s': requires pharmacist attention" keyword } :: issues
+                                issues <- { Field = sprintf "%s.name" medIdxName; Reason = sprintf "NRx / controlled substance '%s': no online sale — requires pharmacist attention" keyword } :: issues
                         Some trimmed
 
                 // Dosage check

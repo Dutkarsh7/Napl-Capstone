@@ -5,8 +5,6 @@ import {
   MedicinesListResponse,
   Prescription,
   Order,
-  ReviewQueueItem,
-  ProposedMedicineForReview,
 } from './types';
 
 const API_BASE = 'http://localhost:8080/api';
@@ -18,6 +16,10 @@ class ApiClient {
   constructor() {
     this.token = localStorage.getItem('token');
     const savedUser = localStorage.getItem('user');
+    if (this.token && isJwtExpired(this.token)) {
+      this.logout();
+      return;
+    }
     if (savedUser) {
       try {
         this.currentUser = JSON.parse(savedUser);
@@ -73,6 +75,13 @@ class ApiClient {
     const data = await response.json().catch(() => ({}));
 
     if (!response.ok) {
+      if (response.status === 401 && !endpoint.startsWith('/auth/')) {
+        this.logout();
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('auth-expired'));
+        }
+        throw new Error('Session expired. Please sign in again.');
+      }
       const errMsg = data && data.error ? data.error : `HTTP ${response.status}: Request failed`;
       throw new Error(errMsg);
     }
@@ -162,6 +171,22 @@ class ApiClient {
     return `${API_BASE}/prescriptions/${id}/file`;
   }
 
+  public async fetchPrescriptionFileBlob(id: string): Promise<{ url: string; contentType: string }> {
+    const headers = new Headers();
+    if (this.token) {
+      headers.set('Authorization', `Bearer ${this.token}`);
+    }
+    const resp = await fetch(`${API_BASE}/prescriptions/${id}/file`, { headers });
+    if (!resp.ok) {
+      throw new Error(`Failed to load prescription file (HTTP ${resp.status})`);
+    }
+    const blob = await resp.blob();
+    return {
+      url: URL.createObjectURL(blob),
+      contentType: blob.type || 'application/octet-stream',
+    };
+  }
+
   // Orders (Student Cart Checkout -> Pharmacist Review Mode)
   public async createOrder(
     items: { medicine_id: string; quantity: number }[],
@@ -191,36 +216,20 @@ class ApiClient {
       body: JSON.stringify({ action, note }),
     });
   }
-
-  // AI Assistant Proposed Medicines (Pending Review Queue)
-  public async addToReviewQueue(proposal: ProposedMedicineForReview): Promise<ReviewQueueItem> {
-    return this.request<ReviewQueueItem>('/review-queue', {
-      method: 'POST',
-      body: JSON.stringify({
-        raw_medicine_input: proposal.rawMedicineInput,
-        suggested_salt_or_composition: proposal.suggestedSaltOrComposition,
-        strength: proposal.strength,
-        quantity: proposal.quantity,
-        user_notes: proposal.userNotes,
-      }),
-    });
-  }
-
-  public async getMyReviewQueue(): Promise<ReviewQueueItem[]> {
-    return this.request<ReviewQueueItem[]>('/review-queue/mine');
-  }
-
-  public async getAllReviewQueue(statusFilter: string = ''): Promise<ReviewQueueItem[]> {
-    const qs = statusFilter ? `?status=${encodeURIComponent(statusFilter)}` : '';
-    return this.request<ReviewQueueItem[]>(`/review-queue${qs}`);
-  }
-
-  public async reviewQueueItem(id: string, action: 'APPROVE' | 'REJECT', note: string): Promise<ReviewQueueItem> {
-    return this.request<ReviewQueueItem>(`/review-queue/${id}/review`, {
-      method: 'POST',
-      body: JSON.stringify({ action, note }),
-    });
-  }
 }
 
 export const api = new ApiClient();
+
+function isJwtExpired(token: string): boolean {
+  const parts = token.split('.');
+  if (parts.length !== 3) return false;
+  try {
+    const payload = JSON.parse(atob(parts[1].replace(/-/g, '+').replace(/_/g, '/')));
+    if (typeof payload.exp === 'number') {
+      return payload.exp * 1000 < Date.now();
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}

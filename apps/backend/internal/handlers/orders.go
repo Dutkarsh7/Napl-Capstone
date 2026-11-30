@@ -41,6 +41,8 @@ func (h *OrdersHandler) Create(w http.ResponseWriter, r *http.Request) {
 	order, err := h.store.CreateOrder(r.Context(), authUser.UserID, req.PrescriptionID, req.Items)
 	if err != nil {
 		switch {
+		case errors.Is(err, db.ErrNRxNotSoldOnline):
+			JSONError(w, http.StatusForbidden, err.Error())
 		case errors.Is(err, db.ErrNotFound), errors.Is(err, db.ErrInsufficientStock):
 			JSONError(w, http.StatusBadRequest, err.Error())
 		default:

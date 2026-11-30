@@ -1,8 +1,31 @@
 package models
 
 import (
+	"strings"
 	"time"
 )
+
+var nrxKeywords = []string{
+	"nrx", "schedule x", "schedule-x",
+	"tramadol", "codeine", "morphine", "fentanyl", "oxycodone",
+	"pethidine", "methadone", "buprenorphine", "tapentadol", "ketamine",
+	"zolpidem", "zopiclone", "alprazolam", "diazepam", "clonazepam",
+	"lorazepam", "nitrazepam", "midazolam", "phenobarbital",
+}
+
+// IsNRxSubstance checks whether a medicine name or salt falls under NRx / Schedule-X controlled drugs (no online sale).
+func IsNRxSubstance(name, genericName string) bool {
+	combined := strings.ToLower(strings.TrimSpace(name + " " + genericName))
+	if combined == "" {
+		return false
+	}
+	for _, kw := range nrxKeywords {
+		if strings.Contains(combined, kw) {
+			return true
+		}
+	}
+	return false
+}
 
 type UserRole string
 
@@ -28,6 +51,7 @@ type Medicine struct {
 	Price       float64   `json:"price"`
 	StockQty    int       `json:"stock_qty"`
 	RequiresRx  bool      `json:"requires_rx"`
+	IsNRx       bool      `json:"is_nrx"`
 	IsEthical   bool      `json:"is_ethical"`
 	SourceBrand string    `json:"source_brand,omitempty"`
 	CreatedAt   time.Time `json:"created_at"`
@@ -53,6 +77,7 @@ type EthicalAlternative struct {
 	EstimatedBrandedPrice float64 `json:"estimated_branded_price"`
 	EthicalPrice          float64 `json:"ethical_price"`
 	RequiresRx            bool    `json:"requires_rx"`
+	IsNRx                 bool    `json:"is_nrx"`
 	Description           string  `json:"description"`
 	CatalogueMedicineID   string  `json:"catalogue_medicine_id"`
 	AddedToCatalogue      bool    `json:"added_to_catalogue"`
@@ -119,40 +144,6 @@ type CreateOrderRequest struct {
 type ReviewOrderRequest struct {
 	Action string `json:"action"` // "APPROVE" or "REJECT"
 	Note   string `json:"note"`
-}
-
-type ReviewQueueStatus string
-
-const (
-	ReviewQueuePending  ReviewQueueStatus = "PENDING_REVIEW"
-	ReviewQueueApproved ReviewQueueStatus = "APPROVED"
-	ReviewQueueRejected ReviewQueueStatus = "REJECTED"
-)
-
-type ReviewQueueItem struct {
-	ItemID                   string            `json:"item_id"`
-	UserID                   string            `json:"user_id"`
-	StudentName              string            `json:"student_name"`
-	StudentEmail             string            `json:"student_email"`
-	RawMedicineInput         string            `json:"raw_medicine_input"`
-	SuggestedSaltOrComposition string          `json:"suggested_salt_or_composition"`
-	Strength                 string            `json:"strength"`
-	Quantity                 int               `json:"quantity"`
-	UserNotes                string            `json:"user_notes"`
-	Status                   ReviewQueueStatus `json:"status"`
-	FSharpValidationStatus   ValidationStatus  `json:"fsharp_validation_status"`
-	FSharpNotes              []string          `json:"fsharp_notes,omitempty"`
-	ReviewedBy               string            `json:"reviewed_by,omitempty"`
-	ReviewNote               string            `json:"review_note,omitempty"`
-	CreatedAt                time.Time         `json:"created_at"`
-}
-
-type CreateReviewQueueRequest struct {
-	RawMedicineInput           string `json:"raw_medicine_input"`
-	SuggestedSaltOrComposition string `json:"suggested_salt_or_composition"`
-	Strength                   string `json:"strength"`
-	Quantity                   int    `json:"quantity"`
-	UserNotes                  string `json:"user_notes"`
 }
 
 type RegisterRequest struct {

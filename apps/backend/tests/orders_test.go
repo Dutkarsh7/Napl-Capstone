@@ -122,43 +122,21 @@ func TestStudentOrderAndPharmacistReviewFlow(t *testing.T) {
 	if rejectedOrder.Status != models.OrderRejected {
 		t.Errorf("expected REJECTED status, got %s", rejectedOrder.Status)
 	}
-}
 
-func TestAIReviewQueueAndAssistantToolParsing(t *testing.T) {
-	store := db.NewMemoryStore()
-	db.SeedMemoryStore(store)
-
-	rqH := handlers.NewReviewQueueHandler(store, nil)
-	student, _ := store.GetUserByEmail(context.Background(), "customer@pharmacy.local")
-	pharmacist, _ := store.GetUserByEmail(context.Background(), "staff@pharmacy.local")
-
-	body := `{"raw_medicine_input":"Augmentin 625","suggested_salt_or_composition":"Amoxicillin 500mg + Clavulanic Acid 125mg","strength":"625 mg","quantity":10,"user_notes":"Requested via voice"}`
-	req := httptest.NewRequest(http.MethodPost, "/api/review-queue", bytes.NewBufferString(body))
-	req = req.WithContext(context.WithValue(req.Context(), middleware.UserContextKey, student))
-	rec := httptest.NewRecorder()
-	rqH.Create(rec, req)
-
-	if rec.Code != http.StatusCreated {
-		t.Fatalf("expected 201 Created, got %d: %s", rec.Code, rec.Body.String())
+	// 5. NRx / Schedule-X medicines cannot be sold online (403 Forbidden)
+	nrxMeds, _, err := store.ListMedicines(context.Background(), "Tramadol", nil, false, 1, 5)
+	if err != nil || len(nrxMeds) == 0 || !nrxMeds[0].IsNRx {
+		t.Fatalf("expected seeded Tramadol to be marked IsNRx=true: %+v", nrxMeds)
 	}
-	var created models.ReviewQueueItem
-	_ = json.NewDecoder(rec.Body).Decode(&created)
-	if created.Status != models.ReviewQueuePending {
-		t.Errorf("expected PENDING_REVIEW, got %s", created.Status)
-	}
+	nrxBody, _ := json.Marshal(models.CreateOrderRequest{
+		Items: []models.CreateOrderItemRequest{{MedicineID: nrxMeds[0].MedicineID, Quantity: 1}},
+	})
+	nrxReq := httptest.NewRequest(http.MethodPost, "/api/orders", bytes.NewReader(nrxBody))
+	nrxReq = nrxReq.WithContext(context.WithValue(nrxReq.Context(), middleware.UserContextKey, student))
+	nrxRec := httptest.NewRecorder()
+	ordH.Create(nrxRec, nrxReq)
 
-	appReq := httptest.NewRequest(http.MethodPost, "/api/review-queue/"+created.ItemID+"/review", bytes.NewBufferString(`{"action":"APPROVE","note":"Verified salt"}`))
-	appReq.SetPathValue("id", created.ItemID)
-	appReq = appReq.WithContext(context.WithValue(appReq.Context(), middleware.UserContextKey, pharmacist))
-	appRec := httptest.NewRecorder()
-	rqH.Review(appRec, appReq)
-
-	if appRec.Code != http.StatusOK {
-		t.Fatalf("expected 200 OK on pharmacist approval, got %d", appRec.Code)
-	}
-	var approved models.ReviewQueueItem
-	_ = json.NewDecoder(appRec.Body).Decode(&approved)
-	if approved.Status != models.ReviewQueueApproved {
-		t.Errorf("expected APPROVED, got %s", approved.Status)
+	if nrxRec.Code != http.StatusForbidden {
+		t.Errorf("expected 403 Forbidden for online NRx order, got %d: %s", nrxRec.Code, nrxRec.Body.String())
 	}
 }

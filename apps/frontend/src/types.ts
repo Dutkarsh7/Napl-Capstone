@@ -21,6 +21,7 @@ export interface Medicine {
   price: number;
   stock_qty: number;
   requires_rx: boolean;
+  is_nrx?: boolean;
   is_ethical: boolean;
   source_brand?: string;
   created_at?: string;
@@ -45,6 +46,7 @@ export interface EthicalAlternative {
   estimated_branded_price: number;
   ethical_price: number;
   requires_rx: boolean;
+  is_nrx?: boolean;
   description: string;
   catalogue_medicine_id: string;
   added_to_catalogue: boolean;
@@ -95,39 +97,4 @@ export interface Order {
 export interface CartItem {
   medicine: Medicine;
   quantity: number;
-}
-
-export type ReviewQueueStatus = 'PENDING_REVIEW' | 'APPROVED' | 'REJECTED';
-
-export interface ProposedMedicineForReview {
-  rawMedicineInput: string;
-  suggestedSaltOrComposition: string;
-  strength: string;
-  quantity: number;
-  userNotes: string;
-}
-
-export interface ReviewQueueItem {
-  item_id: string;
-  user_id: string;
-  student_name: string;
-  student_email: string;
-  raw_medicine_input: string;
-  suggested_salt_or_composition: string;
-  strength: string;
-  quantity: number;
-  user_notes: string;
-  status: ReviewQueueStatus;
-  fsharp_validation_status: ValidationStatus;
-  fsharp_notes?: string[];
-  reviewed_by?: string;
-  review_note?: string;
-  created_at: string;
-}
-
-export interface AssistantChatMessage {
-  role: 'user' | 'assistant';
-  text: string;
-  proposedMedicine?: ProposedMedicineForReview;
-  queued?: boolean;
 }

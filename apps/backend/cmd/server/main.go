@@ -40,8 +40,6 @@ func main() {
 	medH := handlers.NewMedicinesHandler(store)
 	rxH := handlers.NewPrescriptionsHandler(store, cfg.UploadDir, geminiClient, fsClient)
 	ordH := handlers.NewOrdersHandler(store)
-	assistH := handlers.NewAssistantHandler(geminiClient)
-	rqH := handlers.NewReviewQueueHandler(store, fsClient)
 
 	mux := http.NewServeMux()
 
@@ -76,13 +74,6 @@ func main() {
 	mux.HandleFunc("GET /api/orders/mine", middleware.RequireAuth(ordH.Mine))
 	mux.HandleFunc("GET /api/orders", middleware.RequireRole(models.RolePharmacist)(ordH.ListAll))
 	mux.HandleFunc("POST /api/orders/{id}/review", middleware.RequireRole(models.RolePharmacist)(ordH.Review))
-
-	// AI Ethical Rx Assistant & Pending Review Queue
-	mux.HandleFunc("POST /api/assistant/chat", assistH.Chat)
-	mux.HandleFunc("POST /api/review-queue", middleware.RequireAuth(rqH.Create))
-	mux.HandleFunc("GET /api/review-queue/mine", middleware.RequireAuth(rqH.Mine))
-	mux.HandleFunc("GET /api/review-queue", middleware.RequireRole(models.RolePharmacist)(rqH.ListAll))
-	mux.HandleFunc("POST /api/review-queue/{id}/review", middleware.RequireRole(models.RolePharmacist)(rqH.Review))
 
 	handler := middleware.LoggerMiddleware(
 		middleware.CORSMiddleware(cfg.AllowedOrigins)(

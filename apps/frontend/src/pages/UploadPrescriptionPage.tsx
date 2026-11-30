@@ -71,6 +71,7 @@ export const UploadPrescriptionPage: React.FC = () => {
     price: alt.ethical_price > 0 ? alt.ethical_price : 15,
     stock_qty: 50,
     requires_rx: alt.requires_rx,
+    is_nrx: alt.is_nrx,
     is_ethical: true,
     source_brand: alt.prescribed_name,
   });
@@ -107,7 +108,7 @@ export const UploadPrescriptionPage: React.FC = () => {
 
   const handleAddAllToCart = () => {
     if (!activeResult) return;
-    const valid = (activeResult.ethical_alternatives || []).filter((a) => a.catalogue_medicine_id);
+    const valid = (activeResult.ethical_alternatives || []).filter((a) => a.catalogue_medicine_id && !a.is_nrx);
     if (valid.length === 0) return;
     valid.forEach((alt) => addToCart(toCartMedicine(alt), 1));
     message.success(`Added ${valid.length} ethical medicine(s) to cart.`);
@@ -193,21 +194,34 @@ export const UploadPrescriptionPage: React.FC = () => {
       key: 'action',
       render: (_, alt) => (
         <Space direction="vertical" size={6}>
-          <Tag color={alt.added_to_catalogue ? 'green' : 'blue'} className="mono">
-            {alt.added_to_catalogue ? 'ADDED TO CATALOGUE' : 'MATCHED IN CATALOGUE'}
-          </Tag>
-          {alt.catalogue_medicine_id && (
-            <Button
-              size="small"
-              type="primary"
-              icon={<PlusOutlined />}
-              onClick={() => {
-                addToCart(toCartMedicine(alt), 1);
-                message.success(`Added ${alt.ethical_name} to cart`);
-              }}
-            >
-              Add to Cart
-            </Button>
+          {alt.is_nrx ? (
+            <>
+              <Tag color="purple" className="mono">
+                NRX · NO ONLINE SALE
+              </Tag>
+              <Text type="secondary" style={{ fontSize: 11.5 }}>
+                In-person pharmacy counter only
+              </Text>
+            </>
+          ) : (
+            <>
+              <Tag color={alt.added_to_catalogue ? 'green' : 'blue'} className="mono">
+                {alt.added_to_catalogue ? 'ADDED TO CATALOGUE' : 'MATCHED IN CATALOGUE'}
+              </Tag>
+              {alt.catalogue_medicine_id && (
+                <Button
+                  size="small"
+                  type="primary"
+                  icon={<PlusOutlined />}
+                  onClick={() => {
+                    addToCart(toCartMedicine(alt), 1);
+                    message.success(`Added ${alt.ethical_name} to cart`);
+                  }}
+                >
+                  Add to Cart
+                </Button>
+              )}
+            </>
           )}
         </Space>
       ),
@@ -440,7 +454,7 @@ export const UploadPrescriptionPage: React.FC = () => {
 
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
               <Text strong>Generated Ethical Generic Equivalents (₹ INR)</Text>
-              {(activeResult.ethical_alternatives || []).some((a) => a.catalogue_medicine_id) && (
+              {(activeResult.ethical_alternatives || []).some((a) => a.catalogue_medicine_id && !a.is_nrx) && (
                 <Button type="primary" size="small" icon={<ShoppingCartOutlined />} onClick={handleAddAllToCart}>
                   Add All Ethical Meds to Cart
                 </Button>
